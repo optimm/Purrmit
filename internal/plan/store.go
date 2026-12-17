@@ -1,0 +1,233 @@
+package plan
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Preview identifies an immutable proposal and contains its permission diff.
+// Plan.Deadline is the absolute UTC deadline to display alongside the diff.
+type Preview struct {
+	Version int
+	Digest  string
+	Plan    Plan
+	Diff    []string
+}
+
+type planVersion struct {
+	Version int
+	Digest  string
+}
+
+type proposal struct {
+	ref        planVersion
+	baseline   planVersion
+	plan       Plan
+	createdAt  time.Time
+	decided    bool
+	approvedBy string
+}
+
+// Store tracks proposals and the last approved version for one demo session.
+type Store struct {
+	mu           sync.Mutex
+	proposals    map[int]*proposal
+	lastApproved *proposal
+}
+
+func NewStore() *Store {
+	return &Store{proposals: make(map[int]*proposal)}
+}
+
+func (s *Store) Preview(p Plan, policy Policy, now time.Time) (Preview, error) {
+	if err := Validate(p, policy); err != nil {
+		return Preview{}, err
+	}
+	p = canonicalPlan(p)
+	if err := validateWindow(p, now); err != nil {
+		return Preview{}, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	version := len(s.proposals) + 1
+	var baseline planVersion
+	var previous *Plan
+	if s.lastApproved != nil {
+		baseline = s.lastApproved.ref
+		previous = &s.lastApproved.plan
+	}
+	digest, err := proposalDigest(version, baseline, p)
+	if err != nil {
+		return Preview{}, err
+	}
+	if s.proposals == nil {
+		s.proposals = make(map[int]*proposal)
+	}
+	s.proposals[version] = &proposal{
+		ref:       planVersion{Version: version, Digest: digest},
+		baseline:  baseline,
+		plan:      p,
+		createdAt: now.UTC(),
+	}
+	return Preview{
+		Version: version,
+		Digest:  digest,
+		Plan:    clonePlan(p),
+		Diff:    permissionDiff(previous, p),
+	}, nil
+}
+
+// Approve accepts the exact live proposal reviewed by the verified human.
+func (s *Store) Approve(version int, digest, human string, current Policy, now time.Time) (Approval, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	candidate, err := s.pending(version, digest, human, current, now)
+	if err != nil {
+		return Approval{}, err
+	}
+	if err := Validate(candidate.plan, current); err != nil {
+		return Approval{}, fmt.Errorf("current policy no longer permits the preview: %w", err)
+	}
+	if err := validateWindow(candidate.plan, now); err != nil {
+		return Approval{}, err
+	}
+
+	candidate.decided = true
+	candidate.approvedBy = human
+	s.lastApproved = candidate
+	return Approval{state: &approvalState{
+		ref: candidate.ref, plan: candidate.plan, human: candidate.approvedBy, approvedAt: now.UTC(),
+	}}, nil
+}
+
+// Reject closes a pending proposal without changing the approved baseline.
+func (s *Store) Reject(version int, digest, human string, current Policy, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	candidate, err := s.pending(version, digest, human, current, now)
+	if err != nil {
+		return err
+	}
+	candidate.decided = true
+	return nil
+}
+
+func (s *Store) pending(version int, digest, human string, current Policy, now time.Time) (*proposal, error) {
+	candidate, ok := s.proposals[version]
+	if !ok || candidate.ref.Digest != digest {
+		return nil, errors.New("proposal version or digest did not match")
+	}
+	if human != candidate.plan.Creator || human != current.Human {
+		return nil, errors.New("proposal decision requires the verified plan creator")
+	}
+	if candidate.decided {
+		return nil, errors.New("proposal has already been decided")
+	}
+	if !validDeadline(now) || now.Before(candidate.createdAt) || !now.Before(candidate.plan.Deadline) {
+		return nil, errors.New("proposal is outside its approval window")
+	}
+	var baseline planVersion
+	if s.lastApproved != nil {
+		baseline = s.lastApproved.ref
+	}
+	if candidate.baseline != baseline {
+		return nil, errors.New("proposal baseline is stale; preview the plan again")
+	}
+	return candidate, nil
+}
+
+// Approval is an opaque, single-use authorization for issuing one root grant.
+// Copies share consumption state.
+type Approval struct {
+	state *approvalState
+}
+
+type approvalState struct {
+	mu         sync.Mutex
+	ref        planVersion
+	plan       Plan
+	human      string
+	approvedAt time.Time
+	consumed   bool
+}
+
+func (a Approval) Consume(now time.Time) (Plan, int, string, string, error) {
+	if a.state == nil {
+		return Plan{}, 0, "", "", errors.New("approval is missing")
+	}
+	state := a.state
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.consumed {
+		return Plan{}, 0, "", "", errors.New("approval has already been consumed")
+	}
+	if !validDeadline(now) || now.Before(state.approvedAt) || !now.Before(state.plan.Deadline) {
+		return Plan{}, 0, "", "", errors.New("approval is outside its issuance window")
+	}
+	state.consumed = true
+	return clonePlan(state.plan), state.ref.Version, state.ref.Digest, state.human, nil
+}
+
+func validateWindow(p Plan, now time.Time) error {
+	now = now.UTC()
+	if !validDeadline(now) || !p.Deadline.After(now) || p.Deadline.After(now.Add(p.Duration)) {
+		return errors.New("plan deadline must be within the requested duration from now")
+	}
+	return nil
+}
+
+func proposalDigest(version int, baseline planVersion, p Plan) (string, error) {
+	payload, err := json.Marshal(struct {
+		Version  int
+		Baseline planVersion
+		Plan     Plan
+	}{Version: version, Baseline: baseline, Plan: p})
+	if err != nil {
+		return "", fmt.Errorf("encode canonical plan: %w", err)
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func canonicalPlan(p Plan) Plan {
+	p = clonePlan(p)
+	p.Deadline = p.Deadline.UTC()
+	slices.SortFunc(p.Roles, func(a, b Role) int { return strings.Compare(a.ID, b.ID) })
+	for i := range p.Roles {
+		slices.Sort(p.Roles[i].Perform)
+		slices.Sort(p.Roles[i].Delegate)
+	}
+	slices.SortFunc(p.Actions, func(a, b Action) int { return strings.Compare(a.Name, b.Name) })
+	for i := range p.Actions {
+		slices.Sort(p.Actions[i].Fields)
+	}
+	return p
+}
+
+func clonePlan(p Plan) Plan {
+	p.Roles = slices.Clone(p.Roles)
+	for i := range p.Roles {
+		p.Roles[i].Perform = copyNames(p.Roles[i].Perform)
+		p.Roles[i].Delegate = copyNames(p.Roles[i].Delegate)
+	}
+	p.Actions = slices.Clone(p.Actions)
+	for i := range p.Actions {
+		p.Actions[i].Fields = copyNames(p.Actions[i].Fields)
+	}
+	return p
+}
+
+func copyNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	return slices.Clone(names)
+}
