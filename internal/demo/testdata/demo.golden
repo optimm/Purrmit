@@ -1,0 +1,36 @@
+Agent Security offline demo
+
+Repeat proposal for acme/widget PR #42
+Sam is adding check-reader to read check statuses for the pinned commit.
+Changes from approved plan v1, which expired at 2026-12-18 14:55 UTC
+  + action github.checks.list (v1)
+  + check-reader performs github.checks.list
+  + coordinator delegates github.checks.list
+  + delegation coordinator -> check-reader
+  + response field github.checks.list.name
+  + response field github.checks.list.status
+  + role check-reader
+  ~ duration 5m0s -> 10m0s
+  ~ shared request cap 4 -> 6
+Proposed deadline 2026-12-18 15:10 UTC
+
+Sam approved plan v2 until 2026-12-18 15:10 UTC.
+  check-reader may perform github.checks.list
+  coordinator may delegate github.checks.list, github.pr.read
+  pr-reader may perform github.pr.read
+
+Read results
+  Improve widget handling (draft false)
+  build · completed
+  integration · pending
+
+Receipt for grant-2 · acme/widget PR #42
+Plan digest afa95012968815c0bc912c6a760b7cfe2de996f0a45150ffe81b9b0c5caba433
+Pinned head 7c92a3e0123456789abcdef0123456789abcdef0
+  pr-reader · github.pr.read · allowed · 1 attempt
+  check-reader · github.checks.list · allowed · 2 attempts
+  coordinator · github.pr.merge · denied (action outside grant) · 0 attempts
+  Sam revoked the root grant at 2026-12-18 15:04 UTC, ending access.
+  pr-reader · github.pr.read · denied (root grant revoked) · 0 attempts
+  check-reader · github.checks.list · denied (root grant revoked) · 0 attempts
+Shared usage 3 of 6 upstream requests
