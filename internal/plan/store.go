@@ -159,6 +159,14 @@ type approvalState struct {
 	consumed   bool
 }
 
+// ApprovedAt returns the time the verified human approved the proposal.
+func (a Approval) ApprovedAt() time.Time {
+	if a.state == nil {
+		return time.Time{}
+	}
+	return a.state.approvedAt
+}
+
 func (a Approval) Consume(now time.Time) (Plan, int, string, string, error) {
 	if a.state == nil {
 		return Plan{}, 0, "", "", errors.New("approval is missing")

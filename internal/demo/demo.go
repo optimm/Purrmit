@@ -18,6 +18,11 @@ const utcLayout = "2006-01-02 15:04 UTC"
 
 // Run exercises the offline broker and writes the transcript after reconciling its receipt.
 func Run(out io.Writer) error {
+	return RunWithStore(out, ledger.NewMemory())
+}
+
+// RunWithStore runs the offline demonstration against an empty ledger.
+func RunWithStore(out io.Writer, storage ledger.Store) error {
 	current := policy()
 	started := start()
 	store := plan.NewStore()
@@ -40,7 +45,7 @@ func Run(out io.Writer) error {
 
 	clock := started
 	fake := &fakeGitHub{}
-	b := broker.New(ledger.NewMemory(), fake, policy, func() time.Time { return clock })
+	b := broker.New(storage, fake, policy, func() time.Time { return clock })
 	coordinator, err := b.Issue(approval)
 	if err != nil {
 		return fmt.Errorf("issue coordinator grant: %w", err)
@@ -84,8 +89,11 @@ func Run(out io.Writer) error {
 		}
 	}
 
-	receipt := b.Receipt()
-	if err := reconcile(receipt, next, current.Human, revokedAt, calls, fake.Requests); err != nil {
+	receipt, err := b.Receipt()
+	if err != nil {
+		return fmt.Errorf("read demo receipt: %w", err)
+	}
+	if err := reconcile(receipt, next, current.Human, started, revokedAt, calls, fake.Requests); err != nil {
 		return err
 	}
 	pr, checks := results[0].PR, results[1].Checks
@@ -158,10 +166,10 @@ type demoCall struct {
 	revokeBefore bool
 }
 
-func reconcile(receipt ledger.Receipt, next plan.Preview, approver string, revokedAt time.Time, calls []demoCall, requests []github.Request) error {
+func reconcile(receipt ledger.Receipt, next plan.Preview, approver string, approvedAt, revokedAt time.Time, calls []demoCall, requests []github.Request) error {
 	if receipt.Version != next.Version || receipt.Digest != next.Digest || receipt.Approver != approver ||
 		receipt.RootGrantID == "" || receipt.Resource != next.Plan.Resource || receipt.Pin != pinnedHead ||
-		receipt.Cap != next.Plan.Cap || !receipt.ExpiresAt.Equal(next.Plan.Deadline) {
+		receipt.Cap != next.Plan.Cap || !receipt.ApprovedAt.Equal(approvedAt) || !receipt.ExpiresAt.Equal(next.Plan.Deadline) {
 		return fmt.Errorf("receipt does not match the approved plan and pinned head")
 	}
 	if receipt.EndReason != "revoked" || !receipt.EndTime.Equal(revokedAt) {

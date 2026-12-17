@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"agent-security/internal/github"
@@ -12,14 +13,24 @@ import (
 )
 
 type Broker struct {
-	ledger  *ledger.Memory
+	ledger  ledger.Store
 	adapter github.Adapter
 	policy  func() plan.Policy
 	now     func() time.Time
+
+	sessionMu sync.Mutex
+	bound     map[string]struct{}
 }
 
-func New(memory *ledger.Memory, adapter github.Adapter, currentPolicy func() plan.Policy, now func() time.Time) *Broker {
-	return &Broker{ledger: memory, adapter: adapter, policy: currentPolicy, now: now}
+const ledgerUnavailable = "ledger_unavailable"
+
+var errLedgerUnavailable = errors.New(ledgerUnavailable)
+
+func New(store ledger.Store, adapter github.Adapter, currentPolicy func() plan.Policy, now func() time.Time) *Broker {
+	return &Broker{
+		ledger: store, adapter: adapter, policy: currentPolicy, now: now,
+		bound: make(map[string]struct{}),
+	}
 }
 
 // Session is an opaque binding held by the trusted launcher on behalf of the
@@ -32,9 +43,12 @@ type Session struct {
 
 // Issue consumes an approval and binds the coordinator's launcher session.
 func (b *Broker) Issue(approval plan.Approval) (Session, error) {
+	b.sessionMu.Lock()
+	defer b.sessionMu.Unlock()
+
 	var session Session
 	var err error
-	b.ledger.Transaction(func(state *ledger.State) {
+	if storageErr := b.ledger.Transaction(func(state *ledger.State) {
 		if state.Root != nil {
 			err = errors.New("root_already_issued")
 			return
@@ -56,21 +70,31 @@ func (b *Broker) Issue(approval plan.Approval) (Session, error) {
 		id := fmt.Sprintf("grant-%d", version)
 		grant := ledger.Grant{ID: id + "-" + plan.Coordinator, ParentID: id}
 		state.Root = &ledger.Root{
-			ID: id, Version: version, Digest: digest, Approver: approver, Plan: p,
+			ID: id, Version: version, Digest: digest, Approver: approver,
+			ApprovedAt: approval.ApprovedAt(), Plan: p,
 			Grants: map[string]ledger.Grant{plan.Coordinator: grant},
 			Claims: make(map[ledger.CallKey]ledger.Claim),
 		}
 		session = Session{broker: b, actorID: plan.Coordinator, grantID: grant.ID}
-	})
-	return session, err
+	}); storageErr != nil {
+		return Session{}, errLedgerUnavailable
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	b.bound[session.actorID] = struct{}{}
+	return session, nil
 }
 
 // Delegate binds one approved child role to its launcher session.
 func (b *Broker) Delegate(coordinator Session, childRole string) (Session, error) {
+	b.sessionMu.Lock()
+	defer b.sessionMu.Unlock()
+
 	var child Session
 	var err error
-	b.ledger.Transaction(func(state *ledger.State) {
-		if reason := b.access(state.Root, coordinator, b.now()); reason != "" {
+	if storageErr := b.ledger.Transaction(func(state *ledger.State) {
+		if reason := b.sessionAccess(state.Root, coordinator, b.now()); reason != "" {
 			err = errors.New(reason)
 			return
 		}
@@ -89,14 +113,62 @@ func (b *Broker) Delegate(coordinator Session, childRole string) (Session, error
 		grant := ledger.Grant{ID: root.ID + "-" + childRole, ParentID: coordinator.grantID}
 		root.Grants[childRole] = grant
 		child = Session{broker: b, actorID: childRole, grantID: grant.ID}
-	})
-	return child, err
+	}); storageErr != nil {
+		return Session{}, errLedgerUnavailable
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	b.bound[child.actorID] = struct{}{}
+	return child, nil
+}
+
+// Resume accepts the verified approver identity from the trusted control path
+// and binds a previously issued role to its launcher in this broker.
+func (b *Broker) Resume(human, role string) (Session, error) {
+	b.sessionMu.Lock()
+	defer b.sessionMu.Unlock()
+
+	var session Session
+	var err error
+	if storageErr := b.ledger.Transaction(func(state *ledger.State) {
+		root := state.Root
+		if root == nil || human != root.Approver || human != root.Plan.Creator {
+			err = errors.New("resume_not_allowed")
+			return
+		}
+		grant, issued := issuedGrant(root, role)
+		if !issued {
+			err = errors.New("invalid_identity")
+			return
+		}
+		if reason := b.access(root, b.now()); reason != "" {
+			err = errors.New(reason)
+			return
+		}
+		if b.adapter == nil {
+			err = errors.New("dispatch_unavailable")
+			return
+		}
+		if _, bound := b.bound[role]; bound {
+			err = errors.New("role_already_bound")
+			return
+		}
+		session = Session{broker: b, actorID: role, grantID: grant.ID}
+	}); storageErr != nil {
+		return Session{}, errLedgerUnavailable
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	b.bound[session.actorID] = struct{}{}
+	return session, nil
 }
 
 // Revoke accepts the verified human identity from the trusted control path.
 func (b *Broker) Revoke(human string) error {
 	var err error
-	b.ledger.Transaction(func(state *ledger.State) {
+	if storageErr := b.ledger.Transaction(func(state *ledger.State) {
 		root := state.Root
 		if root == nil || human != root.Approver {
 			err = errors.New("revocation_not_allowed")
@@ -106,26 +178,49 @@ func (b *Broker) Revoke(human string) error {
 		if _, status := root.End(now); status == "active" {
 			root.RevokedAt = &now
 		}
-	})
+	}); storageErr != nil {
+		return errLedgerUnavailable
+	}
 	return err
 }
 
-func (b *Broker) Receipt() ledger.Receipt { return b.ledger.Receipt(b.now) }
-
-func (b *Broker) binding(root *ledger.Root, session Session) bool {
-	if root == nil || session.broker != b {
-		return false
+func (b *Broker) Receipt() (ledger.Receipt, error) {
+	receipt, err := b.ledger.Receipt(b.now)
+	if err != nil {
+		return ledger.Receipt{}, errLedgerUnavailable
 	}
-	grant, bound := root.Grants[session.actorID]
-	coordinator, hasCoordinator := root.Grants[plan.Coordinator]
-	if !bound || grant.ID != session.grantID || !hasCoordinator || coordinator.ParentID != root.ID {
-		return false
-	}
-	return session.actorID == plan.Coordinator || grant.ParentID == coordinator.ID
+	return receipt, nil
 }
 
-func (b *Broker) access(root *ledger.Root, session Session, now time.Time) string {
+func (b *Broker) binding(root *ledger.Root, session Session) bool {
+	if session.broker != b {
+		return false
+	}
+	grant, issued := issuedGrant(root, session.actorID)
+	return issued && grant.ID == session.grantID
+}
+
+func issuedGrant(root *ledger.Root, role string) (ledger.Grant, bool) {
+	if root == nil || root.ID == "" || findRole(root.Plan, role).ID == "" {
+		return ledger.Grant{}, false
+	}
+	grant, bound := root.Grants[role]
+	coordinator, hasCoordinator := root.Grants[plan.Coordinator]
+	if !bound || grant.ID == "" || !hasCoordinator || coordinator.ID == "" || coordinator.ParentID != root.ID {
+		return ledger.Grant{}, false
+	}
+	return grant, role == plan.Coordinator || (grant.ID != coordinator.ID && grant.ParentID == coordinator.ID)
+}
+
+func (b *Broker) sessionAccess(root *ledger.Root, session Session, now time.Time) string {
 	if !b.binding(root, session) {
+		return "invalid_identity"
+	}
+	return b.access(root, now)
+}
+
+func (b *Broker) access(root *ledger.Root, now time.Time) string {
+	if root.ApprovedAt.IsZero() || now.Before(root.ApprovedAt) {
 		return "invalid_identity"
 	}
 	if _, status := root.End(now); status != "active" {

@@ -7,20 +7,31 @@ import (
 	"agent-security/internal/plan"
 )
 
+// Store serializes authorization, reservation, and result release. References
+// to State must stay inside the callback. A caller may act on a transaction's
+// decisions only after Transaction succeeds.
+type Store interface {
+	Transaction(func(*State)) error
+	Receipt(func() time.Time) (Receipt, error)
+}
+
 // Memory serializes changes to the single V0 root and its call history.
 type Memory struct {
 	mu    sync.Mutex
 	state State
 }
 
+var _ Store = (*Memory)(nil)
+
 func NewMemory() *Memory { return &Memory{} }
 
 // Transaction gives fn exclusive access to state. References to state must
 // stay inside fn, and fn must return before dispatching any upstream request.
-func (m *Memory) Transaction(fn func(*State)) {
+func (m *Memory) Transaction(fn func(*State)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	fn(&m.state)
+	return nil
 }
 
 type State struct {
@@ -29,16 +40,17 @@ type State struct {
 }
 
 type Root struct {
-	ID        string
-	Version   int
-	Digest    string
-	Approver  string
-	Plan      plan.Plan
-	RevokedAt *time.Time
-	Pin       string
-	Used      int
-	Grants    map[string]Grant
-	Claims    map[CallKey]Claim
+	ID         string
+	Version    int
+	Digest     string
+	Approver   string
+	ApprovedAt time.Time
+	Plan       plan.Plan
+	RevokedAt  *time.Time
+	Pin        string
+	Used       int
+	Grants     map[string]Grant
+	Claims     map[CallKey]Claim
 }
 
 type Grant struct {
@@ -48,7 +60,8 @@ type Grant struct {
 
 type CallKey struct {
 	ActorID string
-	Key     string
+	// Key is the lower-case hex SHA-256 digest of the actor's idempotency key.
+	Key string
 }
 
 type Claim struct {
@@ -80,6 +93,7 @@ type Receipt struct {
 	Digest      string
 	RootGrantID string
 	Approver    string
+	ApprovedAt  time.Time
 	Resource    plan.Resource
 	Pin         string
 	Used        int
@@ -109,6 +123,7 @@ type CallReceipt struct {
 type Attempt struct {
 	Page       int
 	Outcome    string
+	Reason     string
 	ReservedAt time.Time
 	FinishedAt time.Time
 }
@@ -124,24 +139,29 @@ func (r *Root) End(now time.Time) (time.Time, string) {
 	return r.Plan.Deadline, "active"
 }
 
-func (m *Memory) Receipt(now func() time.Time) Receipt {
-	var snapshot Receipt
-	m.Transaction(func(state *State) {
-		root := state.Root
-		if root == nil {
-			return
-		}
-		end, reason := root.End(now())
-		snapshot = Receipt{
-			Version: root.Version, Digest: root.Digest, RootGrantID: root.ID,
-			Approver: root.Approver, Resource: root.Plan.Resource, Pin: root.Pin,
-			Used: root.Used, Cap: root.Plan.Cap, ExpiresAt: root.Plan.Deadline,
-			EndTime: end, EndReason: reason, Calls: make([]CallReceipt, len(state.Calls)),
-		}
-		for i, call := range state.Calls {
-			call.Attempts = append([]Attempt(nil), call.Attempts...)
-			snapshot.Calls[i] = call
-		}
-	})
+func (m *Memory) Receipt(now func() time.Time) (Receipt, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state.Receipt(now), nil
+}
+
+// Receipt returns an independent audit snapshot. The caller must serialize
+// access to State while taking the snapshot.
+func (s *State) Receipt(now func() time.Time) Receipt {
+	root := s.Root
+	if root == nil {
+		return Receipt{}
+	}
+	end, reason := root.End(now())
+	snapshot := Receipt{
+		Version: root.Version, Digest: root.Digest, RootGrantID: root.ID,
+		Approver: root.Approver, ApprovedAt: root.ApprovedAt, Resource: root.Plan.Resource, Pin: root.Pin,
+		Used: root.Used, Cap: root.Plan.Cap, ExpiresAt: root.Plan.Deadline,
+		EndTime: end, EndReason: reason, Calls: make([]CallReceipt, len(s.Calls)),
+	}
+	for i, call := range s.Calls {
+		call.Attempts = append([]Attempt(nil), call.Attempts...)
+		snapshot.Calls[i] = call
+	}
 	return snapshot
 }

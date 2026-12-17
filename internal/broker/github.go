@@ -94,14 +94,20 @@ func (b *Broker) request(d *dispatch, page int) (github.Response, Result) {
 			return github.Response{}, failure
 		}
 		response, err := b.adapter.Do(req)
+		attempt := "response"
 		switch {
 		case response.Retryable:
-			b.recordAttempt(d, index, "retryable_error")
+			attempt = "retryable_error"
 		case err != nil:
-			b.recordAttempt(d, index, "upstream_error")
-			return github.Response{}, outcome(Unknown, "upstream_error")
-		default:
-			b.recordAttempt(d, index, "response")
+			attempt = "upstream_error"
+		}
+		if err := b.recordAttempt(d, index, attempt); err != nil {
+			return github.Response{}, outcome(Unknown, ledgerUnavailable)
+		}
+		switch attempt {
+		case "upstream_error":
+			return github.Response{}, outcome(Unknown, attempt)
+		case "response":
 			return response, Result{}
 		}
 	}

@@ -266,6 +266,9 @@ func TestApprovalOwnsImmutableScope(t *testing.T) {
 	preview.Plan.Actions[0].Fields[0] = "author"
 	preview.Diff[0] = "tampered"
 	approval := approvePlan(t, store, preview)
+	if !(Approval{}).ApprovedAt().IsZero() || !approval.ApprovedAt().Equal(testNow) {
+		t.Fatalf("incorrect approval timestamp %s", approval.ApprovedAt())
+	}
 	if _, _, _, _, err := (Approval{}).Consume(testNow); err == nil {
 		t.Fatal("consumed an empty approval")
 	}

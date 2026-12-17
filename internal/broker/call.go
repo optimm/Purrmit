@@ -2,6 +2,7 @@ package broker
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -42,17 +43,23 @@ func (b *Broker) Call(session Session, input Call) Result {
 	if d == nil {
 		return prior
 	}
+	var result Result
+	var head string
 	if input.Action == plan.PRRead {
-		result, head := b.readPR(d)
-		return b.finish(d, result, head)
+		result, head = b.readPR(d)
+	} else {
+		result = b.listChecks(d)
 	}
-	return b.finish(d, b.listChecks(d), "")
+	if result.Reason == ledgerUnavailable {
+		return result
+	}
+	return b.finish(d, result, head)
 }
 
 func (b *Broker) begin(session Session, input Call) (*dispatch, Result) {
 	var d *dispatch
 	var result Result
-	b.ledger.Transaction(func(state *ledger.State) {
+	if err := b.ledger.Transaction(func(state *ledger.State) {
 		root := state.Root
 		if root == nil {
 			result = outcome(Denied, "invalid_identity")
@@ -72,7 +79,7 @@ func (b *Broker) begin(session Session, input Call) (*dispatch, Result) {
 			state.Calls = append(state.Calls, entry)
 		}()
 
-		if reason := b.access(root, session, now); reason != "" {
+		if reason := b.sessionAccess(root, session, now); reason != "" {
 			result = outcome(Denied, reason)
 			return
 		}
@@ -80,7 +87,8 @@ func (b *Broker) begin(session Session, input Call) (*dispatch, Result) {
 			result = outcome(Denied, "invalid_idempotency_key")
 			return
 		}
-		key := ledger.CallKey{ActorID: session.actorID, Key: input.Key}
+		keyDigest := sha256.Sum256([]byte(input.Key))
+		key := ledger.CallKey{ActorID: session.actorID, Key: hex.EncodeToString(keyDigest[:])}
 		digest := sha256.Sum256([]byte(fmt.Sprintf("%q:%q:%d", input.Action, input.Resource.Repo, input.Resource.PR)))
 		if claim, exists := root.Claims[key]; exists {
 			switch {
@@ -120,17 +128,19 @@ func (b *Broker) begin(session Session, input Call) (*dispatch, Result) {
 			}
 		}
 		result = outcome(Denied, "action_not_allowed")
-	})
+	}); err != nil {
+		return nil, outcome(Unknown, ledgerUnavailable)
+	}
 	return d, result
 }
 
 func (b *Broker) reserve(d *dispatch, page int) (int, Result) {
 	var index int
 	var result Result
-	b.ledger.Transaction(func(state *ledger.State) {
+	if err := b.ledger.Transaction(func(state *ledger.State) {
 		root := state.Root
 		now := b.now().UTC()
-		if reason := b.access(root, d.session, now); reason != "" {
+		if reason := b.sessionAccess(root, d.session, now); reason != "" {
 			result = outcome(Denied, reason)
 			return
 		}
@@ -147,23 +157,25 @@ func (b *Broker) reserve(d *dispatch, page int) (int, Result) {
 		entry.Attempts = append(entry.Attempts, ledger.Attempt{Page: page, Outcome: "reserved", ReservedAt: now})
 		root.Used++
 		entry.Used = root.Used
-	})
+	}); err != nil {
+		return 0, outcome(Unknown, ledgerUnavailable)
+	}
 	return index, result
 }
 
-func (b *Broker) recordAttempt(d *dispatch, index int, result string) {
-	b.ledger.Transaction(func(state *ledger.State) {
+func (b *Broker) recordAttempt(d *dispatch, index int, result string) error {
+	return b.ledger.Transaction(func(state *ledger.State) {
 		attempt := &state.Calls[d.entry].Attempts[index]
 		attempt.Outcome, attempt.FinishedAt = result, b.now().UTC()
 	})
 }
 
 func (b *Broker) finish(d *dispatch, result Result, metadataHead string) Result {
-	b.ledger.Transaction(func(state *ledger.State) {
+	if err := b.ledger.Transaction(func(state *ledger.State) {
 		root := state.Root
 		entry := &state.Calls[d.entry]
 		now := b.now().UTC()
-		if reason := b.access(root, d.session, now); reason != "" {
+		if reason := b.sessionAccess(root, d.session, now); reason != "" {
 			entry.Suppressed = len(entry.Attempts) > 0
 			result = outcome(Denied, reason)
 		}
@@ -182,7 +194,9 @@ func (b *Broker) finish(d *dispatch, result Result, metadataHead string) Result 
 		cached := cloneResult(result)
 		claim.Result = &cached
 		root.Claims[d.claim] = claim
-	})
+	}); err != nil {
+		return outcome(Unknown, ledgerUnavailable)
+	}
 	return result
 }
 

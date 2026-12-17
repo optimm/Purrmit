@@ -36,10 +36,36 @@ type scenario struct {
 	deadline    time.Time
 	elapsed     atomic.Int64
 	policy      atomic.Pointer[plan.Policy]
+	preview     plan.Preview
 	approval    plan.Approval
 }
 
 func newScenario(t *testing.T, cap int, adapter adapterFunc, fields ...[]string) *scenario {
+	t.Helper()
+	return newScenarioWithStore(t, ledger.NewMemory(), cap, adapter, fields...)
+}
+
+func newScenarioWithStore(t *testing.T, storage ledger.Store, cap int, adapter adapterFunc, fields ...[]string) *scenario {
+	t.Helper()
+	s := newUnissuedScenario(t, cap, fields...)
+	var err error
+	s.broker = broker.New(storage, adapter, s.currentPolicy, s.now)
+	s.coordinator, err = s.broker.Issue(s.approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.pr, err = s.broker.Delegate(s.coordinator, plan.PRReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.checks, err = s.broker.Delegate(s.coordinator, plan.CheckReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func newUnissuedScenario(t *testing.T, cap int, fields ...[]string) *scenario {
 	t.Helper()
 	prFields, checkFields := []string{"title", "draft", "head"}, []string{"name", "status"}
 	if len(fields) > 0 {
@@ -69,24 +95,12 @@ func newScenario(t *testing.T, cap int, adapter adapterFunc, fields ...[]string)
 	}
 	s.policy.Store(&policy)
 	store := plan.NewStore()
-	preview, err := store.Preview(p, policy, s.now())
+	var err error
+	s.preview, err = store.Preview(p, policy, s.now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.approval, err = store.Approve(preview.Version, preview.Digest, "Sam", policy, s.now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.broker = broker.New(ledger.NewMemory(), adapter, s.currentPolicy, s.now)
-	s.coordinator, err = s.broker.Issue(s.approval)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.pr, err = s.broker.Delegate(s.coordinator, plan.PRReader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.checks, err = s.broker.Delegate(s.coordinator, plan.CheckReader)
+	s.approval, err = store.Approve(s.preview.Version, s.preview.Digest, "Sam", policy, s.now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +122,15 @@ func assertOutcome(t *testing.T, got broker.Result, decision, reason string) {
 	if decision != broker.OK && (got.PR != nil || got.Checks != nil) {
 		t.Fatalf("%s response released data: %+v", decision, got)
 	}
+}
+
+func readReceipt(t *testing.T, b *broker.Broker) ledger.Receipt {
+	t.Helper()
+	receipt, err := b.Receipt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return receipt
 }
 
 func receive[T any](t *testing.T, ch <-chan T) T {
@@ -192,7 +215,7 @@ func TestPinnedPaginationAndRevocation(t *testing.T) {
 			t.Errorf("request %d: got %+v, want %+v", i, request, want[i])
 		}
 	}
-	r := s.broker.Receipt()
+	r := readReceipt(t, s.broker)
 	if r.Pin != head || r.Used != len(requests) || r.EndReason != "revoked" || !r.EndTime.Equal(s.now()) ||
 		!r.ExpiresAt.Equal(s.deadline) || r.RootGrantID != "grant-1" {
 		t.Fatalf("unexpected receipt: %+v", r)
@@ -212,7 +235,7 @@ func TestPinnedPaginationAndRevocation(t *testing.T) {
 		}
 	}
 	r.Calls[0].Attempts[0].Outcome = "caller mutation"
-	if s.broker.Receipt().Calls[0].Attempts[0].Outcome != "response" {
+	if readReceipt(t, s.broker).Calls[0].Attempts[0].Outcome != "response" {
 		t.Fatal("caller changed recorded attempt through receipt")
 	}
 }
@@ -265,7 +288,7 @@ func TestInvalidPin(t *testing.T) {
 			})
 			assertOutcome(t, s.broker.Call(s.pr, s.input(plan.PRRead, "metadata")), broker.Unknown, "invalid_metadata")
 			assertOutcome(t, s.broker.Call(s.checks, s.input(plan.ChecksList, "checks")), broker.Unknown, "head_not_pinned")
-			if r := s.broker.Receipt(); r.Pin != "" || r.Used != 1 {
+			if r := readReceipt(t, s.broker); r.Pin != "" || r.Used != 1 {
 				t.Fatalf("invalid pin affected ledger: %+v", r)
 			}
 		})
@@ -307,7 +330,7 @@ func TestBindingsAndScope(t *testing.T) {
 		wrong.Resource = s.resource
 		assertOutcome(t, s.broker.Call(s.pr, wrong), broker.Denied, "idempotency_conflict")
 	}
-	if r := s.broker.Receipt(); r.Used != 0 {
+	if r := readReceipt(t, s.broker); r.Used != 0 {
 		t.Fatalf("denied requests charged budget: %+v", r)
 	}
 }
@@ -335,7 +358,7 @@ func TestRetriesRemainCharged(t *testing.T) {
 			assertOutcome(t, s.broker.Call(s.pr, input), tc.decision, tc.reason)
 			assertOutcome(t, s.broker.Call(s.pr, input), tc.decision, tc.reason)
 			assertOutcome(t, s.broker.Call(s.pr, s.input(plan.PRRead, "new")), broker.Denied, "budget_exhausted")
-			r := s.broker.Receipt()
+			r := readReceipt(t, s.broker)
 			attempts := r.Calls[0].Attempts
 			if len(requests) != tc.cap || r.Used != tc.cap || len(attempts) != tc.cap || attempts[0].Outcome != "retryable_error" {
 				t.Fatalf("incorrect retry accounting: %+v, requests: %+v", r, requests)
@@ -378,7 +401,7 @@ func TestConcurrentDuplicateAndSharedBudget(t *testing.T) {
 	different.Resource.PR++
 	assertOutcome(t, s.broker.Call(s.checks, different), broker.Denied, "idempotency_conflict")
 	assertOutcome(t, s.broker.Call(s.pr, s.input(plan.PRRead, "new")), broker.Denied, "budget_exhausted")
-	r := s.broker.Receipt()
+	r := readReceipt(t, s.broker)
 	checkAttempt := r.Calls[1].Attempts
 	if r.Used != 2 || len(checkAttempt) != 1 || checkAttempt[0].Page != 1 ||
 		checkAttempt[0].Outcome != "reserved" || !r.Calls[2].Replay || len(r.Calls[2].Attempts) != 0 {
@@ -434,7 +457,7 @@ func TestAccessEndsDuringDispatch(t *testing.T) {
 			assertOutcome(t, s.broker.Call(s.checks, s.input(plan.ChecksList, "sibling")), broker.Denied, tc.reason)
 			unblock()
 			assertOutcome(t, receive(t, result), broker.Denied, tc.reason)
-			r := s.broker.Receipt()
+			r := readReceipt(t, s.broker)
 			original := r.Calls[0]
 			if requests.Load() != 1 || r.Used != 1 || r.Pin != "" || !original.Suppressed ||
 				len(original.Attempts) != 1 || len(r.Calls[1].Attempts) != 0 || len(r.Calls[2].Attempts) != 0 {
