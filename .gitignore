@@ -1,0 +1,7 @@
+*.db
+*.db3
+*.sqlite
+*.sqlite3
+*-journal
+*-wal
+*-shm

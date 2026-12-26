@@ -10,7 +10,15 @@ Install Go 1.24 or later, then run from the repository root
 go run ./cmd/agent-security demo
 ```
 
-The project uses only the Go standard library. Run its tests with
+The default demo keeps its ledger in memory. For a persistent SQLite ledger, use a new file path on Unix with cgo enabled and a C compiler installed.
+
+```sh
+go run ./cmd/agent-security demo --db ./demo.sqlite
+```
+
+Each file holds one root grant and its receipt. The ledger records approval, decisions, shared usage, and revocation. It leaves upstream response payloads out of the database. If a process stops before an upstream attempt's outcome is known, the attempt stays charged. Choose a new path for each run because the command refuses existing files.
+
+Run the tests with
 
 ```sh
 go test ./...
@@ -22,4 +30,4 @@ The CLI also accepts `help` or `--help` to print its usage.
 
 The walkthrough compares a previous plan with a broader proposal. Look for the added check reader, the shared request cap and deadline, then follow the pull request read and paginated check results. The fake check data includes one completed check and one pending check. The coordinator's merge attempt is denied. After Sam revokes the grant, both child agents are denied. The final receipt shows the decisions and upstream request count.
 
-Everything in this walkthrough is simulated in memory. It uses a fake GitHub adapter and fixed example data. It needs no credentials and makes no network requests. It demonstrates the example flow only. It does not provide real access enforcement or set up a live GitHub integration.
+Both modes run offline with a fake GitHub adapter and fixed example data. The walkthrough needs no credentials and makes no GitHub requests.
