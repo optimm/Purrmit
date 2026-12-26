@@ -43,6 +43,7 @@ type Root struct {
 	ID         string
 	Version    int
 	Digest     string
+	Baseline   plan.VersionRef
 	Approver   string
 	ApprovedAt time.Time
 	Plan       plan.Plan
@@ -91,6 +92,7 @@ type Check struct {
 type Receipt struct {
 	Version     int
 	Digest      string
+	Baseline    plan.VersionRef
 	RootGrantID string
 	Approver    string
 	ApprovedAt  time.Time
@@ -154,7 +156,7 @@ func (s *State) Receipt(now func() time.Time) Receipt {
 	}
 	end, reason := root.End(now())
 	snapshot := Receipt{
-		Version: root.Version, Digest: root.Digest, RootGrantID: root.ID,
+		Version: root.Version, Digest: root.Digest, Baseline: root.Baseline, RootGrantID: root.ID,
 		Approver: root.Approver, ApprovedAt: root.ApprovedAt, Resource: root.Plan.Resource, Pin: root.Pin,
 		Used: root.Used, Cap: root.Plan.Cap, ExpiresAt: root.Plan.Deadline,
 		EndTime: end, EndReason: reason, Calls: make([]CallReceipt, len(s.Calls)),

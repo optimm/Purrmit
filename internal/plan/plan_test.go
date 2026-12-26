@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -214,6 +215,89 @@ func TestDiffAndDigestAgainstLastApprovedVersion(t *testing.T) {
 	slices.Reverse(p.Actions)
 	if reordered := previewPlan(t, approvedStore, p); !slices.Equal(reordered.Diff, want) {
 		t.Fatalf("permutation changed diff to %q", reordered.Diff)
+	}
+}
+
+func TestApprovalDigestBindsPlanVersionAndBaseline(t *testing.T) {
+	store := NewStore()
+	p := testPlan()
+	first := previewPlan(t, store, p)
+	initial := approvePlan(t, store, first)
+	if initial.Baseline() != (VersionRef{}) || (Approval{}).Baseline() != (VersionRef{}) {
+		t.Fatal("expected an empty baseline before the first approval")
+	}
+	if err := VerifyDigest(p, first.Version, initial.Baseline(), first.Digest); err != nil {
+		t.Fatal(err)
+	}
+
+	unreviewed := previewPlan(t, store, p)
+	p.Cap++
+	next := previewPlan(t, store, p)
+	approval := approvePlan(t, store, next)
+	want := VersionRef{Version: first.Version, Digest: first.Digest}
+	approved, version, digest, _, err := approval.Consume(testNow)
+	if err != nil || approval.Baseline() != want {
+		t.Fatalf("consumed approval has baseline %+v, want %+v, error = %v", approval.Baseline(), want, err)
+	}
+	if err := VerifyDigest(approved, version, approval.Baseline(), digest); err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(p.Roles)
+	slices.Reverse(p.Actions)
+	if err := VerifyDigest(p, version, want, digest); err != nil {
+		t.Fatalf("equivalent plan reordered: %v", err)
+	}
+	for _, tc := range []struct {
+		name     string
+		plan     Plan
+		version  int
+		baseline VersionRef
+		digest   string
+	}{
+		{"changed scope", testPlan(), version, want, digest},
+		{"changed version", p, version + 1, want, digest},
+		{"missing baseline", p, version, VersionRef{}, digest},
+		{"different baseline version", p, version, VersionRef{Version: unreviewed.Version, Digest: first.Digest}, digest},
+		{"different baseline digest", p, version, VersionRef{Version: first.Version, Digest: unreviewed.Digest}, digest},
+		{"different proposal digest", p, version, want, unreviewed.Digest},
+		{"uppercase proposal digest", p, version, want, strings.ToUpper(digest)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := VerifyDigest(tc.plan, tc.version, tc.baseline, tc.digest); err == nil {
+				t.Fatal("accepted changed approval proof")
+			}
+		})
+	}
+}
+
+func TestVerifyDigestRejectsInvalidVersionReferences(t *testing.T) {
+	p := canonicalPlan(testPlan())
+	validDigest := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name     string
+		version  int
+		baseline VersionRef
+	}{
+		{"zero proposal version", 0, VersionRef{}},
+		{"negative proposal version", -1, VersionRef{}},
+		{"zero baseline version with digest", 2, VersionRef{Digest: validDigest}},
+		{"negative baseline version", 2, VersionRef{Version: -1, Digest: validDigest}},
+		{"same baseline version", 2, VersionRef{Version: 2, Digest: validDigest}},
+		{"future baseline version", 2, VersionRef{Version: 3, Digest: validDigest}},
+		{"missing baseline digest", 2, VersionRef{Version: 1}},
+		{"short baseline digest", 2, VersionRef{Version: 1, Digest: validDigest[:62]}},
+		{"uppercase baseline digest", 2, VersionRef{Version: 1, Digest: strings.ToUpper(validDigest)}},
+		{"nonhex baseline digest", 2, VersionRef{Version: 1, Digest: strings.Repeat("g", 64)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			digest, err := proposalDigest(tc.version, tc.baseline, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := VerifyDigest(p, tc.version, tc.baseline, digest); err == nil {
+				t.Fatal("accepted matching hash for invalid approval reference")
+			}
+		})
 	}
 }
 

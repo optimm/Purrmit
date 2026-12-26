@@ -21,14 +21,15 @@ type Preview struct {
 	Diff    []string
 }
 
-type planVersion struct {
+// VersionRef identifies a plan proposal by its version and digest.
+type VersionRef struct {
 	Version int
 	Digest  string
 }
 
 type proposal struct {
-	ref        planVersion
-	baseline   planVersion
+	ref        VersionRef
+	baseline   VersionRef
 	plan       Plan
 	createdAt  time.Time
 	decided    bool
@@ -58,7 +59,7 @@ func (s *Store) Preview(p Plan, policy Policy, now time.Time) (Preview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	version := len(s.proposals) + 1
-	var baseline planVersion
+	var baseline VersionRef
 	var previous *Plan
 	if s.lastApproved != nil {
 		baseline = s.lastApproved.ref
@@ -72,7 +73,7 @@ func (s *Store) Preview(p Plan, policy Policy, now time.Time) (Preview, error) {
 		s.proposals = make(map[int]*proposal)
 	}
 	s.proposals[version] = &proposal{
-		ref:       planVersion{Version: version, Digest: digest},
+		ref:       VersionRef{Version: version, Digest: digest},
 		baseline:  baseline,
 		plan:      p,
 		createdAt: now.UTC(),
@@ -104,7 +105,7 @@ func (s *Store) Approve(version int, digest, human string, current Policy, now t
 	candidate.approvedBy = human
 	s.lastApproved = candidate
 	return Approval{state: &approvalState{
-		ref: candidate.ref, plan: candidate.plan, human: candidate.approvedBy, approvedAt: now.UTC(),
+		ref: candidate.ref, baseline: candidate.baseline, plan: candidate.plan, human: candidate.approvedBy, approvedAt: now.UTC(),
 	}}, nil
 }
 
@@ -134,7 +135,7 @@ func (s *Store) pending(version int, digest, human string, current Policy, now t
 	if !validDeadline(now) || now.Before(candidate.createdAt) || !now.Before(candidate.plan.Deadline) {
 		return nil, errors.New("proposal is outside its approval window")
 	}
-	var baseline planVersion
+	var baseline VersionRef
 	if s.lastApproved != nil {
 		baseline = s.lastApproved.ref
 	}
@@ -152,11 +153,20 @@ type Approval struct {
 
 type approvalState struct {
 	mu         sync.Mutex
-	ref        planVersion
+	ref        VersionRef
+	baseline   VersionRef
 	plan       Plan
 	human      string
 	approvedAt time.Time
 	consumed   bool
+}
+
+// Baseline returns the previously approved proposal used for the reviewed diff.
+func (a Approval) Baseline() VersionRef {
+	if a.state == nil {
+		return VersionRef{}
+	}
+	return a.state.baseline
 }
 
 // ApprovedAt returns the time the verified human approved the proposal.
@@ -192,10 +202,37 @@ func validateWindow(p Plan, now time.Time) error {
 	return nil
 }
 
-func proposalDigest(version int, baseline planVersion, p Plan) (string, error) {
+// VerifyDigest checks that the digest binds the canonical plan, version, and
+// reviewed baseline. The zero baseline represents a first approval.
+func VerifyDigest(p Plan, version int, baseline VersionRef, digest string) error {
+	if version <= 0 {
+		return errors.New("invalid proposal version")
+	}
+	if baseline != (VersionRef{}) {
+		if baseline.Version <= 0 || baseline.Version >= version {
+			return errors.New("invalid baseline version")
+		}
+		if len(baseline.Digest) != 2*sha256.Size || baseline.Digest != strings.ToLower(baseline.Digest) {
+			return errors.New("invalid baseline digest")
+		}
+		if _, err := hex.DecodeString(baseline.Digest); err != nil {
+			return errors.New("invalid baseline digest")
+		}
+	}
+	expected, err := proposalDigest(version, baseline, canonicalPlan(p))
+	if err != nil {
+		return err
+	}
+	if digest != expected {
+		return errors.New("proposal digest did not match")
+	}
+	return nil
+}
+
+func proposalDigest(version int, baseline VersionRef, p Plan) (string, error) {
 	payload, err := json.Marshal(struct {
 		Version  int
-		Baseline planVersion
+		Baseline VersionRef
 		Plan     Plan
 	}{Version: version, Baseline: baseline, Plan: p})
 	if err != nil {

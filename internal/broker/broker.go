@@ -71,7 +71,7 @@ func (b *Broker) Issue(approval plan.Approval) (Session, error) {
 		grant := ledger.Grant{ID: id + "-" + plan.Coordinator, ParentID: id}
 		state.Root = &ledger.Root{
 			ID: id, Version: version, Digest: digest, Approver: approver,
-			ApprovedAt: approval.ApprovedAt(), Plan: p,
+			ApprovedAt: approval.ApprovedAt(), Baseline: approval.Baseline(), Plan: p,
 			Grants: map[string]ledger.Grant{plan.Coordinator: grant},
 			Claims: make(map[ledger.CallKey]ledger.Claim),
 		}
