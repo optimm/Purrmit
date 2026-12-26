@@ -32,23 +32,34 @@ var _ ledger.Store = (*Store)(nil)
 
 // Open opens a ledger or creates one when path does not exist. Recovery
 // commits any ambiguous calls before the store can accept transactions.
-func Open(path string) (*Store, error) { return open(path, false) }
+func Open(path string) (*Store, error) { return open(path, false, false) }
 
 // Create creates a new ledger and fails if path already exists.
-func Create(path string) (*Store, error) { return open(path, true) }
+func Create(path string) (*Store, error) { return open(path, true, false) }
 
-func open(path string, createOnly bool) (*Store, error) {
+// OpenExisting opens a ledger without creating any missing files.
+func OpenExisting(path string) (*Store, error) { return open(path, false, true) }
+
+// CheckAvailable reports whether the binary can use the durable ledger.
+func CheckAvailable() error {
 	if !sqliteAvailable {
-		return nil, errors.New("SQLite ledger requires a build with CGO enabled")
+		return errors.New("SQLite ledger requires a build with CGO enabled")
 	}
 	if !safeFileChecksAvailable {
-		return nil, errors.New("SQLite ledger requires Unix file ownership checks")
+		return errors.New("SQLite ledger requires Unix file ownership checks")
+	}
+	return nil
+}
+
+func open(path string, createOnly, existingOnly bool) (*Store, error) {
+	if err := CheckAvailable(); err != nil {
+		return nil, err
 	}
 	path, err := databasePath(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve ledger path: %w", err)
 	}
-	file, created, err := prepareDatabase(path, createOnly)
+	file, created, err := prepareDatabase(path, createOnly, existingOnly)
 	if err != nil {
 		return nil, fmt.Errorf("prepare ledger file: %w", err)
 	}

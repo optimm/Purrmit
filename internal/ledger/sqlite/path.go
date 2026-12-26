@@ -31,7 +31,7 @@ func databaseURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: connectionOptions}).String()
 }
 
-func prepareDatabase(path string, createOnly bool) (os.FileInfo, bool, error) {
+func prepareDatabase(path string, createOnly, existingOnly bool) (os.FileInfo, bool, error) {
 	info, err := os.Lstat(path)
 	if err == nil {
 		if createOnly {
@@ -42,7 +42,7 @@ func prepareDatabase(path string, createOnly bool) (os.FileInfo, bool, error) {
 		}
 		return info, false, verifySidecars(path, true)
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if existingOnly || !errors.Is(err, os.ErrNotExist) {
 		return nil, false, err
 	}
 	if err := verifySidecars(path, false); err != nil {

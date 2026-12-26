@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -28,23 +29,40 @@ type VersionRef struct {
 }
 
 type proposal struct {
-	ref        VersionRef
-	baseline   VersionRef
-	plan       Plan
-	createdAt  time.Time
-	decided    bool
-	approvedBy string
+	ref       VersionRef
+	baseline  VersionRef
+	plan      Plan
+	createdAt time.Time
 }
 
-// Store tracks proposals and the last approved version for one demo session.
+// Store tracks pending proposals and the last approved plan.
 type Store struct {
 	mu           sync.Mutex
+	highWater    int
 	proposals    map[int]*proposal
 	lastApproved *proposal
 }
 
 func NewStore() *Store {
 	return &Store{proposals: make(map[int]*proposal)}
+}
+
+// RestoreStore starts with no pending proposals and uses a verified prior plan
+// as the baseline for new versions. highWater includes discarded proposals.
+func RestoreStore(highWater int, last, baseline VersionRef, p Plan) (*Store, error) {
+	if highWater < 0 || last.Version > highWater {
+		return nil, errors.New("invalid proposal version high-water mark")
+	}
+	s := NewStore()
+	s.highWater = highWater
+	if last == (VersionRef{}) && baseline == (VersionRef{}) {
+		return s, nil
+	}
+	if err := VerifyDigest(p, last.Version, baseline, last.Digest); err != nil {
+		return nil, err
+	}
+	s.lastApproved = &proposal{ref: last, baseline: baseline, plan: canonicalPlan(p)}
+	return s, nil
 }
 
 func (s *Store) Preview(p Plan, policy Policy, now time.Time) (Preview, error) {
@@ -58,7 +76,10 @@ func (s *Store) Preview(p Plan, policy Policy, now time.Time) (Preview, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	version := len(s.proposals) + 1
+	if s.highWater == math.MaxInt {
+		return Preview{}, errors.New("proposal versions are exhausted")
+	}
+	version := s.highWater + 1
 	var baseline VersionRef
 	var previous *Plan
 	if s.lastApproved != nil {
@@ -72,6 +93,12 @@ func (s *Store) Preview(p Plan, policy Policy, now time.Time) (Preview, error) {
 	if s.proposals == nil {
 		s.proposals = make(map[int]*proposal)
 	}
+	for id, pending := range s.proposals {
+		if !now.Before(pending.plan.Deadline) {
+			delete(s.proposals, id)
+		}
+	}
+	s.highWater = version
 	s.proposals[version] = &proposal{
 		ref:       VersionRef{Version: version, Digest: digest},
 		baseline:  baseline,
@@ -81,7 +108,7 @@ func (s *Store) Preview(p Plan, policy Policy, now time.Time) (Preview, error) {
 	return Preview{
 		Version: version,
 		Digest:  digest,
-		Plan:    clonePlan(p),
+		Plan:    p.Clone(),
 		Diff:    permissionDiff(previous, p),
 	}, nil
 }
@@ -101,11 +128,10 @@ func (s *Store) Approve(version int, digest, human string, current Policy, now t
 		return Approval{}, err
 	}
 
-	candidate.decided = true
-	candidate.approvedBy = human
 	s.lastApproved = candidate
+	clear(s.proposals)
 	return Approval{state: &approvalState{
-		ref: candidate.ref, baseline: candidate.baseline, plan: candidate.plan, human: candidate.approvedBy, approvedAt: now.UTC(),
+		ref: candidate.ref, baseline: candidate.baseline, plan: candidate.plan, human: human, approvedAt: now.UTC(),
 	}}, nil
 }
 
@@ -113,11 +139,11 @@ func (s *Store) Approve(version int, digest, human string, current Policy, now t
 func (s *Store) Reject(version int, digest, human string, current Policy, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	candidate, err := s.pending(version, digest, human, current, now)
+	_, err := s.pending(version, digest, human, current, now)
 	if err != nil {
 		return err
 	}
-	candidate.decided = true
+	delete(s.proposals, version)
 	return nil
 }
 
@@ -128,9 +154,6 @@ func (s *Store) pending(version int, digest, human string, current Policy, now t
 	}
 	if human != candidate.plan.Creator || human != current.Human {
 		return nil, errors.New("proposal decision requires the verified plan creator")
-	}
-	if candidate.decided {
-		return nil, errors.New("proposal has already been decided")
 	}
 	if !validDeadline(now) || now.Before(candidate.createdAt) || !now.Before(candidate.plan.Deadline) {
 		return nil, errors.New("proposal is outside its approval window")
@@ -191,7 +214,7 @@ func (a Approval) Consume(now time.Time) (Plan, int, string, string, error) {
 		return Plan{}, 0, "", "", errors.New("approval is outside its issuance window")
 	}
 	state.consumed = true
-	return clonePlan(state.plan), state.ref.Version, state.ref.Digest, state.human, nil
+	return state.plan.Clone(), state.ref.Version, state.ref.Digest, state.human, nil
 }
 
 func validateWindow(p Plan, now time.Time) error {
@@ -243,7 +266,7 @@ func proposalDigest(version int, baseline VersionRef, p Plan) (string, error) {
 }
 
 func canonicalPlan(p Plan) Plan {
-	p = clonePlan(p)
+	p = p.Clone()
 	p.Deadline = p.Deadline.UTC()
 	slices.SortFunc(p.Roles, func(a, b Role) int { return strings.Compare(a.ID, b.ID) })
 	for i := range p.Roles {
@@ -257,7 +280,8 @@ func canonicalPlan(p Plan) Plan {
 	return p
 }
 
-func clonePlan(p Plan) Plan {
+// Clone returns a copy with independent role and action slices.
+func (p Plan) Clone() Plan {
 	p.Roles = slices.Clone(p.Roles)
 	for i := range p.Roles {
 		p.Roles[i].Perform = copyNames(p.Roles[i].Perform)
