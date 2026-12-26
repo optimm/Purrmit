@@ -1,0 +1,350 @@
+//go:build (darwin && !ios) || (linux && !android)
+
+package transport
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"agent-security/internal/control"
+)
+
+var rejectRequest = control.Request{Op: control.OpReject, Version: 7, Digest: "digest"}
+
+func testState(t *testing.T) string {
+	t.Helper()
+	// Keep below the Unix socket path limit even when subtest names are long.
+	parent, err := os.MkdirTemp("/tmp", "agent-control-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(parent) })
+	return filepath.Join(parent, "state")
+}
+
+func testHandle(req control.Request) (control.Response, error) {
+	return control.Response{Rejected: req.Version}, nil
+}
+
+func testFactory(string) (func(control.Request) (control.Response, error), error) {
+	return testHandle, nil
+}
+
+func startServer(t *testing.T, dir string, factory func(string) (func(control.Request) (control.Response, error), error), readUID peerUIDReader) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	var serveErr error
+	go func() {
+		serveErr = serve(ctx, dir, factory, readUID)
+		close(finished)
+	}()
+	stop := func() {
+		t.Helper()
+		cancel()
+		select {
+		case <-finished:
+			if serveErr != nil {
+				t.Errorf("stop broker: %v", serveErr)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("broker did not stop")
+		}
+	}
+	t.Cleanup(stop)
+	timeout := time.NewTimer(2 * time.Second)
+	defer timeout.Stop()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		info, err := os.Lstat(filepath.Join(dir, socketName))
+		if err == nil && info.Mode() == os.ModeSocket|0600 {
+			return stop
+		}
+		select {
+		case <-finished:
+			t.Fatalf("broker exited at startup: %v", serveErr)
+		case <-timeout.C:
+			t.Fatal("broker did not create its socket")
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestServeOwnerOnlyAndCleanStop(t *testing.T) {
+	dir := testState(t)
+	if _, err := Call(context.Background(), dir, rejectRequest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("client with missing state: %v", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("client created state: %v", err)
+	}
+	human := make(chan string, 1)
+	stop := startServer(t, dir, func(profile string) (func(control.Request) (control.Response, error), error) {
+		human <- profile
+		return testHandle, nil
+	}, systemPeerUID)
+	if got, want := <-human, fmt.Sprintf("uid-%d", os.Geteuid()); got != want {
+		t.Errorf("profile = %q, want %q", got, want)
+	}
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode() != os.ModeDir|0700 {
+		t.Fatalf("state directory mode: %v, %v", info, err)
+	}
+	resp, err := Call(context.Background(), dir, rejectRequest)
+	if err != nil || resp.Rejected != rejectRequest.Version {
+		t.Fatalf("authenticated response: %+v, %v", resp, err)
+	}
+	if err := Serve(context.Background(), dir, func(string) (func(control.Request) (control.Response, error), error) {
+		t.Error("second broker initialized its service")
+		return nil, nil
+	}); err == nil {
+		t.Error("second broker acquired the directory")
+	}
+	idle, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(dir, socketName), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idle.Close()
+	stop()
+	if _, err := os.Lstat(filepath.Join(dir, socketName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("socket remains after stop: %v", err)
+	}
+	startServer(t, dir, testFactory, systemPeerUID)
+}
+
+func TestLockPrecedesServiceInitialization(t *testing.T) {
+	dir := testState(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		result <- Serve(ctx, dir, func(string) (func(control.Request) (control.Response, error), error) {
+			close(started)
+			<-ctx.Done()
+			return testHandle, nil
+		})
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("service setup failed: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("service did not start")
+	}
+	if err := Serve(context.Background(), dir, func(string) (func(control.Request) (control.Response, error), error) {
+		t.Error("second broker initialized during first service setup")
+		return nil, nil
+	}); err == nil {
+		t.Error("second broker acquired the directory during service setup")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("broker did not stop after service setup")
+	}
+}
+
+func rawCall(t *testing.T, dir, data string) string {
+	t.Helper()
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(dir, socketName), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(conn, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(reply)
+}
+
+func TestInvalidRequestsNeverReachHandler(t *testing.T) {
+	dir := testState(t)
+	var requests atomic.Int32
+	startServer(t, dir, func(string) (func(control.Request) (control.Response, error), error) {
+		return func(req control.Request) (control.Response, error) {
+			requests.Add(1)
+			return testHandle(req)
+		}, nil
+	}, systemPeerUID)
+	for name, data := range map[string]string{
+		"spoofed human":   `{"op":"reject","version":7,"digest":"digest","human":"uid-0"}`,
+		"unknown field":   `{"op":"reject","version":7,"digest":"digest","extra":1}`,
+		"wrong operation": `{"op":"reject","version":7,"digest":"digest","cap":0}`,
+		"duplicate key":   `{"op":"reject","version":7,"\u0076ersion":0,"digest":"digest"}`,
+		"wrong case":      `{"OP":"reject","version":7,"digest":"digest"}`,
+		"missing field":   `{"op":"reject","version":7}`,
+		"null field":      `{"op":"reject","version":7,"digest":null}`,
+		"trailing object": `{"op":"reject","version":7,"digest":"digest"}{}`,
+		"unknown op":      `{"op":"other","version":7,"digest":"digest"}`,
+		"oversize":        strings.Repeat(" ", maxRequestBytes+1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := rawCall(t, dir, data); got != `{"error":"control request failed"}` {
+				t.Errorf("malformed request reply = %q", got)
+			}
+		})
+	}
+	if got := requests.Load(); got != 0 {
+		t.Errorf("handler called %d times on malformed requests", got)
+	}
+}
+
+func TestPeerUIDMismatchOnBothEnds(t *testing.T) {
+	wrongUID := func(*net.UnixConn) (uint32, error) { return uint32(os.Geteuid()) ^ 1, nil }
+	t.Run("server", func(t *testing.T) {
+		dir := testState(t)
+		var requests atomic.Int32
+		startServer(t, dir, func(string) (func(control.Request) (control.Response, error), error) {
+			return func(req control.Request) (control.Response, error) {
+				requests.Add(1)
+				return testHandle(req)
+			}, nil
+		}, wrongUID)
+		if _, err := Call(context.Background(), dir, rejectRequest); err == nil {
+			t.Error("server accepted an unverified client")
+		}
+		if got := requests.Load(); got != 0 {
+			t.Errorf("handler called %d times with a mismatched client UID", got)
+		}
+	})
+	t.Run("client", func(t *testing.T) {
+		dir := testState(t)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, socketName)
+		listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		if err := os.Chmod(path, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := listener.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := call(context.Background(), dir, rejectRequest, wrongUID); err == nil {
+			t.Error("client accepted an unverified server")
+		}
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := io.ReadAll(conn); err != nil || len(data) != 0 {
+			t.Fatalf("unverified server received %q, %v", data, err)
+		}
+	})
+}
+
+func TestUnsafeStatePathsArePreserved(t *testing.T) {
+	for _, kind := range []string{"open state directory", "linked state directory", "existing file", "linked socket"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := testState(t)
+			file := filepath.Join(filepath.Dir(dir), "keep")
+			const contents = "existing contents"
+			if err := os.WriteFile(file, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch kind {
+			case "open state directory":
+				err = os.Mkdir(dir, 0755)
+				if err == nil {
+					err = os.Chmod(dir, 0755)
+				}
+			case "linked state directory":
+				private := filepath.Join(filepath.Dir(dir), "private")
+				err = os.Mkdir(private, 0700)
+				if err == nil {
+					err = os.Symlink(private, dir)
+				}
+			case "existing file":
+				err = os.Mkdir(dir, 0700)
+				if err == nil {
+					file = filepath.Join(dir, socketName)
+					err = os.WriteFile(file, []byte(contents), 0600)
+				}
+			case "linked socket":
+				err = os.Mkdir(dir, 0700)
+				if err == nil {
+					err = os.Symlink(file, filepath.Join(dir, socketName))
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := Serve(context.Background(), dir, func(string) (func(control.Request) (control.Response, error), error) {
+				t.Error("service initialized with unsafe socket path")
+				return nil, nil
+			}); err == nil {
+				t.Error("broker accepted an unsafe socket path")
+			}
+			if _, err := Call(context.Background(), dir, rejectRequest); err == nil {
+				t.Error("client accepted an unsafe socket path")
+			}
+			if data, err := os.ReadFile(file); err != nil || string(data) != contents {
+				t.Fatalf("existing file changed: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestExistingSocketMustBeStale(t *testing.T) {
+	dir := testState(t)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, socketName)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	listener.SetUnlinkOnClose(false)
+	if err := Serve(context.Background(), dir, func(string) (func(control.Request) (control.Response, error), error) {
+		t.Error("service initialized over a live socket")
+		return nil, nil
+	}); err == nil {
+		t.Fatal("broker accepted a live socket")
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("stale socket is missing: %v", err)
+	}
+	startServer(t, dir, testFactory, systemPeerUID)
+	if _, err := Call(context.Background(), dir, rejectRequest); err != nil {
+		t.Fatal(err)
+	}
+}
