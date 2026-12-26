@@ -1,0 +1,199 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"agent-security/internal/control"
+	"agent-security/internal/ledger"
+	"agent-security/internal/plan"
+)
+
+func TestParseHuman(t *testing.T) {
+	digest := strings.Repeat("ab", 32)
+	tests := []struct {
+		name    string
+		args    []string
+		state   string
+		request control.Request
+	}{
+		{
+			name:    "serve",
+			args:    []string{"--state", "/tmp/widget 42", "serve", "--repo", "acme/widget", "--pr", "042"},
+			state:   "/tmp/widget 42",
+			request: control.Request{Op: serveOp, Repo: "acme/widget", PR: 42},
+		},
+		{
+			name:    "preview",
+			args:    []string{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "5m", "--cap", "4", "--checks"},
+			request: control.Request{Op: control.OpPreview, Repo: "acme/widget", PR: 42, Duration: 5 * time.Minute, Cap: 4, Checks: true},
+		},
+		{
+			name:    "preview without checks",
+			args:    []string{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "5m", "--cap", "4"},
+			request: control.Request{Op: control.OpPreview, Repo: "acme/widget", PR: 42, Duration: 5 * time.Minute, Cap: 4},
+		},
+		{
+			name:    "approve",
+			args:    []string{"plan", "approve", "1", "--digest", digest},
+			request: control.Request{Op: control.OpApprove, Version: 1, Digest: digest},
+		},
+		{
+			name:    "reject",
+			args:    []string{"plan", "reject", "2", "--digest", digest},
+			request: control.Request{Op: control.OpReject, Version: 2, Digest: digest},
+		},
+		{
+			name:    "revoke",
+			args:    []string{"grant", "revoke", "grant-1"},
+			request: control.Request{Op: control.OpRevoke, GrantID: "grant-1"},
+		},
+		{
+			name:    "receipt",
+			args:    []string{"receipt", "show", "grant-1"},
+			request: control.Request{Op: control.OpReceipt, GrantID: "grant-1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, request, err := parseHuman(tt.args)
+			if err != nil || dir != tt.state || request != tt.request {
+				t.Fatalf("parseHuman(%q) = %q, %+v, %v; want %q, %+v", tt.args, dir, request, err, tt.state, tt.request)
+			}
+		})
+	}
+}
+
+func TestRunRejectsInvalidHumanOptions(t *testing.T) {
+	for _, args := range [][]string{
+		{"--state"},
+		{"--state", ""},
+		{"--state", "--help"},
+		{"--state", "/tmp/state"},
+		{"--state", "/tmp/state", "demo"},
+		{"serve", "--repo", "acme/widget"},
+		{"serve", "--repo", "acme/widget", "--pr", "0"},
+		{"serve", "--repo", "acme/widget", "--pr", "42", "--checks"},
+		{"plan"},
+		{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "five", "--cap", "4"},
+		{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "5m"},
+		{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "5m", "--cap", "4", "extra"},
+		{"plan", "approve", "1"},
+		{"plan", "approve", "1", "--digest", strings.Repeat("AB", 32)},
+		{"plan", "approve", "1", "--digest", strings.Repeat("zz", 32)},
+		{"plan", "reject", "0", "--digest", strings.Repeat("ab", 32)},
+		{"grant", "revoke", ""},
+		{"receipt", "show", "--all"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			var out bytes.Buffer
+			if _, _, err := parseHuman(args); err == nil {
+				t.Fatalf("parseHuman(%q) succeeded", args)
+			}
+			if err := run(args, &out); err == nil || out.Len() != 0 {
+				t.Fatalf("run(%q) error = %v and output = %q", args, err, out.String())
+			}
+		})
+	}
+}
+
+func TestPrintPreview(t *testing.T) {
+	deadline := time.Date(2026, 12, 27, 9, 5, 0, 123, time.FixedZone("UTC+1", 3600))
+	digest := strings.Repeat("ab", 32)
+	preview := &plan.Preview{
+		Version: 3,
+		Digest:  digest,
+		Diff:    []string{"+ role check-reader", "~ shared request cap 2 -> 4"},
+		Plan: plan.Plan{
+			Creator: "uid-501", Resource: plan.Resource{Repo: "acme/widget", PR: 42},
+			Duration: 5 * time.Minute, Deadline: deadline, Cap: 4,
+			Roles: []plan.Role{
+				{ID: plan.Coordinator, Delegate: []string{plan.PRRead, plan.ChecksList}},
+				{ID: plan.CheckReader, Parent: plan.Coordinator, Perform: []string{plan.ChecksList}},
+			},
+			Actions: []plan.Action{{Name: plan.ChecksList, Version: "v1", Fields: []string{"name", "status"}}},
+		},
+	}
+	var out bytes.Buffer
+	if err := printResponse(&out, "/tmp/user's widget $HOME", control.Request{Op: control.OpPreview}, control.Response{Preview: preview}); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, out.String(),
+		"Plan version 3 for acme/widget PR #42", "Requested by uid-501",
+		"Deadline 2026-12-27T08:05:00.000000123Z (5m0s from preview)", "Shared request cap 4 upstream requests",
+		"SHA-256 digest "+digest, "+ role check-reader", "~ shared request cap 2 -> 4",
+		"coordinator | perform none | delegate github.pr.read, github.checks.list",
+		"check-reader (parent coordinator) | perform github.checks.list | delegate none",
+		"github.checks.list (v1) | name, status",
+		`agent-security --state '/tmp/user'\''s widget $HOME' plan approve 3 --digest `+digest,
+		`agent-security --state '/tmp/user'\''s widget $HOME' plan reject 3 --digest `+digest,
+	)
+}
+
+func TestPrintReceipt(t *testing.T) {
+	now := time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC)
+	pin := strings.Repeat("ab", 20)
+	receipt := &ledger.Receipt{
+		Version: 3, Digest: strings.Repeat("ab", 32), RootGrantID: "grant-3", Baseline: plan.VersionRef{Version: 1},
+		Resource: plan.Resource{Repo: "acme/widget", PR: 42}, Approver: "uid-501", ApprovedAt: now,
+		Pin: pin, Used: 2, Cap: 4, ExpiresAt: now.Add(5 * time.Minute), EndTime: now.Add(time.Minute), EndReason: "revoked",
+		Calls: []ledger.CallReceipt{{
+			ActorID: plan.CheckReader, GrantID: "grant-3/check-reader", Action: plan.ChecksList, Decision: "denied", Reason: "revoked",
+			Used: 2, Suppressed: true, Attempts: []ledger.Attempt{
+				{Page: 1, Outcome: "succeeded", ReservedAt: now, FinishedAt: now.Add(time.Second)},
+				{Page: 2, Outcome: "reserved", ReservedAt: now.Add(2 * time.Second)},
+			},
+		}},
+	}
+	for _, op := range []string{control.OpApprove, control.OpRevoke, control.OpReceipt} {
+		t.Run(op, func(t *testing.T) {
+			var out bytes.Buffer
+			if err := printResponse(&out, "", control.Request{Op: op}, control.Response{Receipt: receipt}); err != nil {
+				t.Fatal(err)
+			}
+			assertContains(t, out.String(),
+				"Grant grant-3 for acme/widget PR #42", "Approved by uid-501 at 2026-12-27T08:00:00Z",
+				"Reviewed against approved plan version 1", "Pinned head "+pin,
+				"Status revoked | effective end 2026-12-27T08:01:00Z | deadline 2026-12-27T08:05:00Z",
+				"Shared usage 2 of 4 upstream requests", `Actor "check-reader"`, `decision "denied" ("revoked") | result suppressed | 2 attempts`,
+				`Page 1 | outcome "succeeded" | reserved 2026-12-27T08:00:00Z | finished 2026-12-27T08:00:01Z`,
+				`Page 2 | outcome "reserved" | reserved 2026-12-27T08:00:02Z`+"\n",
+			)
+		})
+	}
+}
+
+func TestPrintResponseErrors(t *testing.T) {
+	for _, op := range []string{control.OpPreview, control.OpApprove, control.OpRevoke, control.OpReceipt, control.OpReject, "invalid"} {
+		var out bytes.Buffer
+		if err := printResponse(&out, "", control.Request{Op: op, Version: 3}, control.Response{}); err == nil || out.Len() != 0 {
+			t.Errorf("printResponse(%q) error = %v, output = %q", op, err, out.String())
+		}
+	}
+	request := control.Request{Op: control.OpReject, Version: 3}
+	response := control.Response{Rejected: 3}
+	var out bytes.Buffer
+	if err := printResponse(&out, "", request, response); err != nil || out.String() != "Rejected plan version 3\n" {
+		t.Fatalf("reject output = %q, error = %v", out.String(), err)
+	}
+	writeErr := errors.New("output unavailable")
+	if err := printResponse(failingWriter{writeErr}, "", request, response); !errors.Is(err, writeErr) {
+		t.Errorf("printResponse error = %v, want %v", err, writeErr)
+	}
+}
+
+func assertContains(t *testing.T, output string, expected ...string) {
+	t.Helper()
+	for _, want := range expected {
+		if !strings.Contains(output, want) {
+			t.Errorf("expected %q in output:\n%s", want, output)
+		}
+	}
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }

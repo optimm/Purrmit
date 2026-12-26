@@ -1,26 +1,46 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"agent-security/internal/demo"
 	"agent-security/internal/ledger/sqlite"
 )
 
-const usage = "Usage: agent-security demo\n       agent-security demo --db PATH\n"
+const usage = `Usage: agent-security demo
+       agent-security demo --db PATH
+       agent-security [--state DIR] serve --repo OWNER/REPO --pr NUMBER
+       agent-security [--state DIR] plan preview --repo OWNER/REPO --pr NUMBER --duration DURATION --cap COUNT [--checks]
+       agent-security [--state DIR] plan approve VERSION --digest SHA256
+       agent-security [--state DIR] plan reject VERSION --digest SHA256
+       agent-security [--state DIR] grant revoke GRANT_ID
+       agent-security [--state DIR] receipt show GRANT_ID
+
+Human commands use ~/.agent-security by default.
+`
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := runContext(ctx, os.Args[1:], os.Stdout)
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 func run(args []string, out io.Writer) error {
+	return runContext(context.Background(), args, out)
+}
+
+func runContext(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		_, err := io.WriteString(out, usage)
 		return err
@@ -28,6 +48,8 @@ func run(args []string, out io.Writer) error {
 	switch args[0] {
 	case "demo":
 		return runDemo(args[1:], out)
+	case "--state", "serve", "plan", "grant", "receipt":
+		return runHuman(ctx, args, out)
 	case "help", "-h", "--help":
 		if len(args) != 1 {
 			return fmt.Errorf("unexpected arguments %q", args)

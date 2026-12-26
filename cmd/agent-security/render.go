@@ -1,0 +1,141 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"agent-security/internal/control"
+	"agent-security/internal/ledger"
+	"agent-security/internal/plan"
+)
+
+func printResponse(out io.Writer, stateArg string, request control.Request, response control.Response) error {
+	var output strings.Builder
+	switch request.Op {
+	case control.OpPreview:
+		if response.Preview == nil {
+			return errors.New("broker did not return a plan preview")
+		}
+		if response.Preview.Version <= 0 || !validDigest(response.Preview.Digest) {
+			return errors.New("broker returned an invalid preview version or digest")
+		}
+		formatPreview(&output, *response.Preview)
+		formatDecisionCommands(&output, stateArg, *response.Preview)
+	case control.OpApprove, control.OpRevoke, control.OpReceipt:
+		if response.Receipt == nil || response.Receipt.RootGrantID == "" {
+			return errors.New("broker did not return a grant receipt")
+		}
+		formatReceipt(&output, *response.Receipt)
+	case control.OpReject:
+		if response.Rejected != request.Version {
+			return errors.New("broker did not confirm rejection of the requested version")
+		}
+		fmt.Fprintf(&output, "Rejected plan version %d\n", response.Rejected)
+	default:
+		return fmt.Errorf("unexpected response operation %q", request.Op)
+	}
+	_, err := io.WriteString(out, output.String())
+	return err
+}
+
+func formatDecisionCommands(output *strings.Builder, stateArg string, preview plan.Preview) {
+	command := "agent-security"
+	if stateArg != "" {
+		if !utf8.ValidString(stateArg) || strings.ContainsFunc(stateArg, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			fmt.Fprintln(output, "\nAfter review, use plan approve or plan reject with the same --state argument and the version and digest above.")
+			return
+		}
+		command += " --state '" + strings.ReplaceAll(stateArg, "'", "'\\''") + "'"
+	}
+	fmt.Fprintln(output, "\nAfter review, choose one decision")
+	fmt.Fprintf(output, "  %s plan approve %d --digest %s\n", command, preview.Version, preview.Digest)
+	fmt.Fprintf(output, "  %s plan reject %d --digest %s\n", command, preview.Version, preview.Digest)
+}
+
+func formatPreview(output *strings.Builder, preview plan.Preview) {
+	p := preview.Plan
+	fmt.Fprintf(output, "Plan version %d for %s PR #%d\n", preview.Version, p.Resource.Repo, p.Resource.PR)
+	fmt.Fprintf(output, "Requested by %s\n", p.Creator)
+	fmt.Fprintf(output, "Deadline %s (%s from preview)\n", formatTime(p.Deadline), p.Duration)
+	fmt.Fprintf(output, "Shared request cap %d upstream requests\n", p.Cap)
+	fmt.Fprintf(output, "SHA-256 digest %s\n", preview.Digest)
+
+	fmt.Fprintln(output, "\nPermission diff")
+	if len(preview.Diff) == 0 {
+		fmt.Fprintln(output, "  No permission changes")
+	}
+	for _, change := range preview.Diff {
+		fmt.Fprintf(output, "  %s\n", change)
+	}
+
+	fmt.Fprintln(output, "\nEffective roles")
+	for _, role := range p.Roles {
+		fmt.Fprintf(output, "  %s", role.ID)
+		if role.Parent != "" {
+			fmt.Fprintf(output, " (parent %s)", role.Parent)
+		}
+		fmt.Fprintf(output, " | perform %s | delegate %s\n", scopeText(role.Perform), scopeText(role.Delegate))
+	}
+	fmt.Fprintln(output, "\nAllowed response fields")
+	for _, action := range p.Actions {
+		fmt.Fprintf(output, "  %s (%s) | %s\n", action.Name, action.Version, scopeText(action.Fields))
+	}
+}
+
+func formatReceipt(output *strings.Builder, receipt ledger.Receipt) {
+	fmt.Fprintf(output, "Grant %s for %s PR #%d\n", receipt.RootGrantID, receipt.Resource.Repo, receipt.Resource.PR)
+	fmt.Fprintf(output, "Plan version %d | SHA-256 digest %s\n", receipt.Version, receipt.Digest)
+	if receipt.Baseline.Version != 0 {
+		fmt.Fprintf(output, "Reviewed against approved plan version %d\n", receipt.Baseline.Version)
+	}
+	if validHex(receipt.Pin, 40) {
+		fmt.Fprintf(output, "Pinned head %s\n", receipt.Pin)
+	}
+	fmt.Fprintf(output, "Approved by %s at %s\n", receipt.Approver, formatTime(receipt.ApprovedAt))
+	fmt.Fprintf(output, "Status %s | effective end %s | deadline %s\n", receipt.EndReason, formatTime(receipt.EndTime), formatTime(receipt.ExpiresAt))
+	fmt.Fprintf(output, "Shared usage %d of %d upstream requests\n", receipt.Used, receipt.Cap)
+	fmt.Fprintln(output, "\nCalls")
+	if len(receipt.Calls) == 0 {
+		fmt.Fprintln(output, "  No calls recorded")
+	}
+	for _, call := range receipt.Calls {
+		fmt.Fprintf(output, "  Actor %q | grant %q | action %q | decision %q", call.ActorID, call.GrantID, call.Action, call.Decision)
+		if call.Reason != "" {
+			fmt.Fprintf(output, " (%q)", call.Reason)
+		}
+		if call.Suppressed {
+			fmt.Fprint(output, " | result suppressed")
+		}
+		if call.Replay {
+			fmt.Fprint(output, " | replay")
+		}
+		fmt.Fprintf(output, " | %d attempts | shared usage %d\n", len(call.Attempts), call.Used)
+		for _, attempt := range call.Attempts {
+			fmt.Fprintf(output, "    Page %d | outcome %q", attempt.Page, attempt.Outcome)
+			if attempt.Reason != "" {
+				fmt.Fprintf(output, " (%q)", attempt.Reason)
+			}
+			fmt.Fprintf(output, " | reserved %s", formatTime(attempt.ReservedAt))
+			if !attempt.FinishedAt.IsZero() {
+				fmt.Fprintf(output, " | finished %s", formatTime(attempt.FinishedAt))
+			}
+			fmt.Fprintln(output)
+		}
+	}
+}
+
+func formatTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func scopeText(values []string) string {
+	if len(values) == 0 {
+		return "none"
+	}
+	return strings.Join(values, ", ")
+}
