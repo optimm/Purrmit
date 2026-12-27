@@ -37,7 +37,7 @@ func Open(path string) (*Store, error) { return open(path, false, false) }
 // Create creates a new ledger and fails if path already exists.
 func Create(path string) (*Store, error) { return open(path, true, false) }
 
-// OpenExisting opens a ledger without creating any missing files.
+// OpenExisting opens a ledger without creating a missing database.
 func OpenExisting(path string) (*Store, error) { return open(path, false, true) }
 
 // CheckAvailable reports whether the binary can use the durable ledger.

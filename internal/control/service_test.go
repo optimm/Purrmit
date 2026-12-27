@@ -102,6 +102,14 @@ func TestExactPolicyAndDecision(t *testing.T) {
 	}
 	denied(t, s, decisionReq(OpApprove, first), errProposal)
 	denied(t, s, decisionReq(OpApprove, stale), errProposal)
+	laterPlan := send(t, s, previewReq(true)).Preview
+	later := send(t, s, decisionReq(OpApprove, laterPlan)).Receipt
+	s = openService(t, dir, clockTime)
+	old := send(t, s, Request{Op: OpRevoke, GrantID: receipt.RootGrantID}).Receipt
+	current := send(t, s, Request{Op: OpReceipt, GrantID: later.RootGrantID}).Receipt
+	if old.EndReason != "revoked" || current.EndReason != "active" {
+		t.Fatalf("old-grant revocation affected the wrong root: old = %+v, current = %+v", old, current)
+	}
 	if _, err := New(dir, "uid-0501", resource, clockTime); err == nil {
 		t.Fatal("accepted an invalid transport identity")
 	}
