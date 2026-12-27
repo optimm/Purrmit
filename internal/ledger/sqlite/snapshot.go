@@ -20,18 +20,19 @@ type snapshot struct {
 }
 
 type storedRoot struct {
-	ID         string
-	Version    int
-	Digest     string
-	Baseline   plan.VersionRef
-	Approver   string
-	ApprovedAt time.Time
-	Plan       plan.Plan
-	RevokedAt  *time.Time
-	Pin        string
-	Used       int
-	Grants     map[string]ledger.Grant
-	Claims     []storedClaim
+	ID          string
+	Version     int
+	Digest      string
+	Baseline    plan.VersionRef
+	Approver    string
+	ApprovedAt  time.Time
+	Plan        plan.Plan
+	RevokedAt   *time.Time
+	RuntimeUsed bool `json:",omitempty"`
+	Pin         string
+	Used        int
+	Grants      map[string]ledger.Grant
+	Claims      []storedClaim
 }
 
 type storedClaim struct {
@@ -49,7 +50,7 @@ func encodeSnapshot(state *ledger.State) ([]byte, error) {
 	if r := state.Root; r != nil {
 		disk.Root = &storedRoot{
 			ID: r.ID, Version: r.Version, Digest: r.Digest, Baseline: r.Baseline, Approver: r.Approver,
-			ApprovedAt: r.ApprovedAt, Plan: r.Plan, RevokedAt: r.RevokedAt,
+			ApprovedAt: r.ApprovedAt, Plan: r.Plan, RevokedAt: r.RevokedAt, RuntimeUsed: r.RuntimeUsed,
 			Pin: r.Pin, Used: r.Used, Grants: r.Grants,
 			Claims: make([]storedClaim, 0, len(r.Claims)),
 		}
@@ -76,7 +77,7 @@ func decodeSnapshot(payload []byte) (ledger.State, error) {
 	if r := disk.Root; r != nil {
 		state.Root = &ledger.Root{
 			ID: r.ID, Version: r.Version, Digest: r.Digest, Baseline: r.Baseline, Approver: r.Approver,
-			ApprovedAt: r.ApprovedAt, Plan: r.Plan, RevokedAt: r.RevokedAt,
+			ApprovedAt: r.ApprovedAt, Plan: r.Plan, RevokedAt: r.RevokedAt, RuntimeUsed: r.RuntimeUsed,
 			Pin: r.Pin, Used: r.Used, Grants: r.Grants,
 			Claims: make(map[ledger.CallKey]ledger.Claim, len(r.Claims)),
 		}

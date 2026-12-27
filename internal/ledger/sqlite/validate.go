@@ -183,6 +183,7 @@ func validateTransition(previous, next *ledger.State) error {
 	if root == nil || old.ID != root.ID || old.Version != root.Version || old.Digest != root.Digest || old.Baseline != root.Baseline ||
 		old.Approver != root.Approver || !old.ApprovedAt.Equal(root.ApprovedAt) || !reflect.DeepEqual(old.Plan, root.Plan) ||
 		root.Used < old.Used || (old.Pin != "" && old.Pin != root.Pin) ||
+		(old.RuntimeUsed && !root.RuntimeUsed) ||
 		(old.RevokedAt != nil && (root.RevokedAt == nil || !old.RevokedAt.Equal(*root.RevokedAt))) ||
 		len(previous.Calls) > len(next.Calls) {
 		return errors.New("ledger transaction attempted to reset committed root state")

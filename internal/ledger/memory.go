@@ -40,18 +40,19 @@ type State struct {
 }
 
 type Root struct {
-	ID         string
-	Version    int
-	Digest     string
-	Baseline   plan.VersionRef
-	Approver   string
-	ApprovedAt time.Time
-	Plan       plan.Plan
-	RevokedAt  *time.Time
-	Pin        string
-	Used       int
-	Grants     map[string]Grant
-	Claims     map[CallKey]Claim
+	ID          string
+	Version     int
+	Digest      string
+	Baseline    plan.VersionRef
+	Approver    string
+	ApprovedAt  time.Time
+	Plan        plan.Plan
+	RevokedAt   *time.Time
+	RuntimeUsed bool
+	Pin         string
+	Used        int
+	Grants      map[string]Grant
+	Claims      map[CallKey]Claim
 }
 
 type Grant struct {
@@ -103,6 +104,7 @@ type Receipt struct {
 	ExpiresAt   time.Time
 	EndTime     time.Time
 	EndReason   string
+	RuntimeUsed bool `json:"-"`
 	Calls       []CallReceipt
 }
 
@@ -159,7 +161,7 @@ func (s *State) Receipt(now func() time.Time) Receipt {
 		Version: root.Version, Digest: root.Digest, Baseline: root.Baseline, RootGrantID: root.ID,
 		Approver: root.Approver, ApprovedAt: root.ApprovedAt, Resource: root.Plan.Resource, Pin: root.Pin,
 		Used: root.Used, Cap: root.Plan.Cap, ExpiresAt: root.Plan.Deadline,
-		EndTime: end, EndReason: reason, Calls: make([]CallReceipt, len(s.Calls)),
+		EndTime: end, EndReason: reason, RuntimeUsed: root.RuntimeUsed, Calls: make([]CallReceipt, len(s.Calls)),
 	}
 	for i, call := range s.Calls {
 		call.Attempts = append([]Attempt(nil), call.Attempts...)

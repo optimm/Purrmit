@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"strconv"
@@ -21,12 +22,15 @@ var (
 	errGrant          = errors.New("grant is unavailable")
 	errHistory        = errors.New("control grant history is unavailable")
 	errControl        = errors.New("control operation failed")
+	errRuntime        = errors.New("runtime is unavailable")
+	errRuntimeBusy    = errors.New("a runtime job is already running")
+	errRuntimeUsed    = errors.New("grant has already been used for a runtime job")
 )
 
 // PublicError returns only fixed messages that are safe for the control socket.
 func PublicError(err error) string {
 	switch err {
-	case errInvalidRequest, errPolicy, errProposal, errGrant, errHistory:
+	case errInvalidRequest, errPolicy, errProposal, errGrant, errHistory, errRuntime, errRuntimeBusy, errRuntimeUsed:
 		return err.Error()
 	default:
 		return errControl.Error()
@@ -35,7 +39,7 @@ func PublicError(err error) string {
 
 // ErrorFromPublic returns nil for messages outside the control error protocol.
 func ErrorFromPublic(message string) error {
-	for _, err := range []error{errInvalidRequest, errPolicy, errProposal, errGrant, errHistory, errControl} {
+	for _, err := range []error{errInvalidRequest, errPolicy, errProposal, errGrant, errHistory, errRuntime, errRuntimeBusy, errRuntimeUsed, errControl} {
 		if message == err.Error() {
 			return err
 		}
@@ -52,6 +56,11 @@ type Service struct {
 	state   controlState
 	grants  map[int]grantRecord
 	blocked bool
+
+	runner Runner
+	runCtx context.Context
+	job    *runtimeJob
+	runs   map[int]*RunStatus
 }
 
 // New opens the control service in a private directory already locked by the
@@ -97,6 +106,8 @@ func (s *Service) Handle(req Request) (Response, error) {
 		return Response{Rejected: req.Version}, nil
 	case OpRevoke, OpReceipt:
 		return s.grant(req)
+	case OpRun:
+		return s.startRun(req)
 	default:
 		return Response{}, errInvalidRequest
 	}
@@ -110,7 +121,7 @@ func (r Request) valid() bool {
 	case OpApprove, OpReject:
 		return r == (Request{Op: r.Op, Version: r.Version, Digest: r.Digest}) &&
 			r.Version > 0 && validDigest(r.Digest)
-	case OpRevoke, OpReceipt:
+	case OpRun, OpRevoke, OpReceipt:
 		return r == (Request{Op: r.Op, GrantID: r.GrantID}) && grantVersion(r.GrantID) > 0
 	default:
 		return false

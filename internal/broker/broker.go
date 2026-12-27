@@ -1,10 +1,12 @@
 package broker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-security/internal/github"
@@ -36,9 +38,22 @@ func New(store ledger.Store, adapter github.Adapter, currentPolicy func() plan.P
 // Session is an opaque binding held by the trusted launcher on behalf of the
 // verified runtime. The caller's action inputs carry no identity or grant ID.
 type Session struct {
-	broker  *Broker
-	actorID string
-	grantID string
+	broker     *Broker
+	actorID    string
+	grantID    string
+	runtimeCtx context.Context
+	closed     *atomic.Bool
+}
+
+func (b *Broker) session(role, grant string, runtimeCtx context.Context) Session {
+	return Session{broker: b, actorID: role, grantID: grant, runtimeCtx: runtimeCtx, closed: &atomic.Bool{}}
+}
+
+// Close invalidates this stream binding, including all copies of it.
+func (s Session) Close() {
+	if s.closed != nil {
+		s.closed.Store(true)
+	}
 }
 
 // Issue consumes an approval and binds the coordinator's launcher session.
@@ -75,7 +90,7 @@ func (b *Broker) Issue(approval plan.Approval) (Session, error) {
 			Grants: map[string]ledger.Grant{plan.Coordinator: grant},
 			Claims: make(map[ledger.CallKey]ledger.Claim),
 		}
-		session = Session{broker: b, actorID: plan.Coordinator, grantID: grant.ID}
+		session = b.session(plan.Coordinator, grant.ID, nil)
 	}); storageErr != nil {
 		return Session{}, errLedgerUnavailable
 	}
@@ -112,7 +127,7 @@ func (b *Broker) Delegate(coordinator Session, childRole string) (Session, error
 		}
 		grant := ledger.Grant{ID: root.ID + "-" + childRole, ParentID: coordinator.grantID}
 		root.Grants[childRole] = grant
-		child = Session{broker: b, actorID: childRole, grantID: grant.ID}
+		child = b.session(childRole, grant.ID, coordinator.runtimeCtx)
 	}); storageErr != nil {
 		return Session{}, errLedgerUnavailable
 	}
@@ -126,6 +141,19 @@ func (b *Broker) Delegate(coordinator Session, childRole string) (Session, error
 // Resume accepts the verified approver identity from the trusted control path
 // and binds a previously issued role to its launcher in this broker.
 func (b *Broker) Resume(human, role string) (Session, error) {
+	return b.resume(human, role, nil)
+}
+
+// StartRun binds the coordinator under the trusted approver and consumes the
+// root's single runtime launch before any launcher is invoked.
+func (b *Broker) StartRun(ctx context.Context, human string) (Session, error) {
+	if ctx == nil {
+		return Session{}, errors.New("resume_not_allowed")
+	}
+	return b.resume(human, plan.Coordinator, ctx)
+}
+
+func (b *Broker) resume(human, role string, runtimeCtx context.Context) (Session, error) {
 	b.sessionMu.Lock()
 	defer b.sessionMu.Unlock()
 
@@ -154,7 +182,14 @@ func (b *Broker) Resume(human, role string) (Session, error) {
 			err = errors.New("role_already_bound")
 			return
 		}
-		session = Session{broker: b, actorID: role, grantID: grant.ID}
+		if runtimeCtx != nil {
+			if runtimeCtx.Err() != nil || root.RuntimeUsed {
+				err = errors.New("resume_not_allowed")
+				return
+			}
+			root.RuntimeUsed = true
+		}
+		session = b.session(role, grant.ID, runtimeCtx)
 	}); storageErr != nil {
 		return Session{}, errLedgerUnavailable
 	}
@@ -216,7 +251,13 @@ func (b *Broker) sessionAccess(root *ledger.Root, session Session, now time.Time
 	if !b.binding(root, session) {
 		return "invalid_identity"
 	}
-	return b.access(root, now)
+	if reason := b.access(root, now); reason != "" {
+		return reason
+	}
+	if session.closed == nil || session.closed.Load() || (session.runtimeCtx != nil && session.runtimeCtx.Err() != nil) {
+		return "invalid_identity"
+	}
+	return ""
 }
 
 func (b *Broker) access(root *ledger.Root, now time.Time) string {

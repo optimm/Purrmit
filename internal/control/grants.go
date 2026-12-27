@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"agent-security/internal/broker"
 	"agent-security/internal/ledger"
 	"agent-security/internal/ledger/sqlite"
 	"agent-security/internal/plan"
@@ -40,26 +41,30 @@ func (s *Service) openGrant(version int) (*sqlite.Store, grantRecord, plan.Plan,
 	return store, record, approvedPlan, nil
 }
 
-func (s *Service) openVerifiedGrant(version int) (*sqlite.Store, error) {
+func (s *Service) openVerifiedGrant(version int) (*sqlite.Store, plan.Plan, error) {
 	want, ok := s.grants[version]
 	if !ok {
-		return nil, errGrant
+		return nil, plan.Plan{}, errGrant
 	}
-	store, record, _, err := s.openGrant(version)
+	store, record, approved, err := s.openGrant(version)
 	if err != nil {
-		return nil, err
+		return nil, plan.Plan{}, err
 	}
 	if record != want {
-		return nil, errors.Join(errHistory, store.Close())
+		return nil, plan.Plan{}, errors.Join(errHistory, store.Close())
 	}
-	return store, nil
+	return store, approved, nil
 }
 
 func (s *Service) verifyLatestGrant() error {
 	if s.state.Approved.Version == 0 {
 		return nil
 	}
-	store, err := s.openVerifiedGrant(s.state.Approved.Version)
+	if s.job != nil && s.job.version == s.state.Approved.Version {
+		_, err := s.job.broker.Receipt()
+		return err
+	}
+	store, _, err := s.openVerifiedGrant(s.state.Approved.Version)
 	if err != nil {
 		return err
 	}
@@ -68,24 +73,32 @@ func (s *Service) verifyLatestGrant() error {
 
 func (s *Service) grant(req Request) (Response, error) {
 	version := grantVersion(req.GrantID)
-	store, err := s.openVerifiedGrant(version)
+	receipt, err := s.readGrant(version, req.Op == OpRevoke)
 	if err != nil {
 		if err != errGrant {
 			s.blocked = true
 		}
 		return Response{}, errGrant
 	}
-	receipt, err := s.readOrRevoke(store, req.Op == OpRevoke)
-	if err != nil {
-		s.blocked = true
-		return Response{}, errGrant
-	}
-	return Response{Receipt: &receipt}, nil
+	return Response{Receipt: &receipt, Run: s.runStatus(version, receipt.RuntimeUsed)}, nil
 }
 
-func (s *Service) readOrRevoke(store *sqlite.Store, revoke bool) (receipt ledger.Receipt, err error) {
+func (s *Service) readGrant(version int, revoke bool) (receipt ledger.Receipt, err error) {
+	if s.job != nil && s.job.version == version {
+		if revoke {
+			defer s.job.cancel()
+		}
+		return s.readOrRevoke(s.job.broker, revoke)
+	}
+	store, _, err := s.openVerifiedGrant(version)
+	if err != nil {
+		return ledger.Receipt{}, err
+	}
 	defer func() { err = errors.Join(err, store.Close()) }()
-	b := s.newBroker(store)
+	return s.readOrRevoke(s.newBroker(store), revoke)
+}
+
+func (s *Service) readOrRevoke(b *broker.Broker, revoke bool) (ledger.Receipt, error) {
 	if revoke {
 		if err := b.Revoke(s.policy.Human); err != nil {
 			return ledger.Receipt{}, err

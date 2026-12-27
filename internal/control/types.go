@@ -12,6 +12,7 @@ const (
 	OpPreview = "preview"
 	OpApprove = "approve"
 	OpReject  = "reject"
+	OpRun     = "run"
 	OpRevoke  = "revoke"
 	OpReceipt = "receipt"
 )
@@ -32,4 +33,11 @@ type Response struct {
 	Preview  *plan.Preview   `json:"preview,omitempty"`
 	Receipt  *ledger.Receipt `json:"receipt,omitempty"`
 	Rejected int             `json:"rejected,omitempty"`
+	Run      *RunStatus      `json:"run,omitempty"`
+}
+
+type RunStatus struct {
+	State  string   `json:"state"`
+	Roles  []string `json:"roles"`
+	Reason string   `json:"reason,omitempty"`
 }
