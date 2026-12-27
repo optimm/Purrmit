@@ -37,7 +37,8 @@ type Response struct {
 }
 
 type RunStatus struct {
-	State  string   `json:"state"`
-	Roles  []string `json:"roles"`
-	Reason string   `json:"reason,omitempty"`
+	State   string        `json:"state"`
+	Roles   []string      `json:"roles"`
+	Reason  string        `json:"reason,omitempty"`
+	Preview *plan.Preview `json:"preview,omitempty"`
 }

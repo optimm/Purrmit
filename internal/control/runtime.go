@@ -10,6 +10,7 @@ import (
 	"agent-security/internal/broker"
 	"agent-security/internal/github"
 	"agent-security/internal/ledger/sqlite"
+	"agent-security/internal/mcp"
 	"agent-security/internal/plan"
 )
 
@@ -122,6 +123,12 @@ func (s *Service) runStatus(version int, used bool) *RunStatus {
 	if saved := s.runs[version]; saved != nil {
 		status := *saved
 		status.Roles = slices.Clone(status.Roles)
+		if status.Preview != nil {
+			preview := *status.Preview
+			preview.Plan = preview.Plan.Clone()
+			preview.Diff = slices.Clone(preview.Diff)
+			status.Preview = &preview
+		}
 		return &status
 	}
 	if used {
@@ -131,7 +138,7 @@ func (s *Service) runStatus(version int, used bool) *RunStatus {
 }
 
 func (s *Service) runJob(job *runtimeJob, approved plan.Plan, coordinator broker.Session) {
-	failure := s.runRoles(job, approved, coordinator)
+	preview, failure := s.runRoles(job, approved, coordinator)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -139,13 +146,16 @@ func (s *Service) runJob(job *runtimeJob, approved plan.Plan, coordinator broker
 	defer job.cancel()
 	status := s.runs[job.version]
 	status.Reason = runFailure(job, failure)
-	if job.store.Close() != nil || status.Reason == errRuntimeLedger.Error() {
+	if job.store.Close() != nil || failure == errRuntimeLedger || status.Reason == errRuntimeLedger.Error() {
 		status.Reason = errRuntimeLedger.Error()
 		s.blocked = true
 	}
 	status.State = "completed"
 	if status.Reason != "" {
 		status.State = "failed"
+	} else if preview != nil {
+		status.State = "needs_approval"
+		status.Preview = preview
 	}
 	s.job = nil
 }
@@ -186,38 +196,33 @@ type runtimeReader struct {
 	session broker.Session
 }
 
-func (s *Service) runRoles(job *runtimeJob, approved plan.Plan, coordinator broker.Session) error {
-	children := []runtimeReader{{role: plan.PRReader, action: plan.PRRead}}
-	if slices.ContainsFunc(approved.Roles, func(role plan.Role) bool { return role.ID == plan.CheckReader }) {
-		children = append(children, runtimeReader{role: plan.CheckReader, action: plan.ChecksList})
-	}
-	if err := s.launchRole(job, plan.Coordinator, coordinator, "DELEGATE\n", func() error {
-		for i := range children {
-			session, err := job.broker.Delegate(coordinator, children[i].role)
-			if err != nil {
-				return errRuntimeBroker
-			}
-			children[i].session = session
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	for _, child := range children {
-		err := s.launchRole(job, child.role, child.session, "CALL "+child.action+"\n", func() error {
-			result := job.broker.Call(child.session, broker.Call{
-				Action: child.action, Resource: approved.Resource, Key: "runtime-" + child.action,
-			})
-			if result.Decision != broker.OK {
-				return errRuntimeBroker
-			}
-			return nil
-		})
-		if err != nil {
-			return err
+func (s *Service) runRoles(job *runtimeJob, approved plan.Plan, coordinator broker.Session) (*plan.Preview, error) {
+	coord := runtimeBinding{service: s, job: job, approved: approved, session: coordinator,
+		scope: mcp.Scope{Role: plan.Coordinator}}
+	// Start the PR reader first so the broker has pinned the head before checks.
+	for _, id := range []string{plan.PRReader, plan.CheckReader} {
+		if i := slices.IndexFunc(approved.Roles, func(role plan.Role) bool { return role.ID == id }); i >= 0 {
+			coord.children = append(coord.children, runtimeReader{role: id, action: approved.Roles[i].Perform[0]})
+			coord.scope.Children = append(coord.scope.Children, id)
 		}
 	}
-	return nil
+	defer func() {
+		for _, child := range coord.children {
+			child.session.Close()
+		}
+	}()
+	preview, err := s.launchRole(&coord)
+	if err != nil || preview != nil {
+		return preview, err
+	}
+	for _, child := range coord.children {
+		reader := runtimeBinding{job: job, approved: approved, session: child.session,
+			scope: mcp.Scope{Role: child.role, Action: child.action, Children: []string{}}}
+		if _, err := s.launchRole(&reader); err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
 }
 
 type offlineGitHub struct {

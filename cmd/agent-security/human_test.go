@@ -176,6 +176,39 @@ func TestPrintPreview(t *testing.T) {
 	)
 }
 
+func TestPrintRuntimePendingApproval(t *testing.T) {
+	digest := strings.Repeat("ab", 32)
+	response := control.Response{
+		Receipt: &ledger.Receipt{RootGrantID: "grant-1"},
+		Run: &control.RunStatus{
+			State: "needs_approval",
+			Roles: []string{plan.Coordinator},
+			Preview: &plan.Preview{
+				Version: 2,
+				Digest:  digest,
+				Diff:    []string{"+ role check-reader"},
+				Plan:    plan.Plan{Resource: plan.Resource{Repo: "acme/widget", PR: 42}},
+			},
+		},
+	}
+	var out bytes.Buffer
+	request := control.Request{Op: control.OpReceipt}
+	if err := printResponse(&out, "/tmp/runtime state", request, response); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, out.String(),
+		`Runtime "needs_approval"`, "Plan version 2 for acme/widget PR #42",
+		"+ role check-reader", "SHA-256 digest "+digest,
+		`agent-security --state '/tmp/runtime state' plan approve 2 --digest `+digest,
+		`agent-security --state '/tmp/runtime state' plan reject 2 --digest `+digest,
+	)
+	out.Reset()
+	response.Run.Preview = nil
+	if err := printResponse(&out, "", request, response); err == nil || out.Len() != 0 {
+		t.Fatalf("pending approval without preview error = %v, output = %q", err, out.String())
+	}
+}
+
 func TestPrintReceipt(t *testing.T) {
 	now := time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC)
 	pin := strings.Repeat("ab", 20)

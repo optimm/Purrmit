@@ -3,9 +3,11 @@
 package control
 
 import (
-	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-security/internal/mcp"
 	"agent-security/internal/plan"
 )
 
@@ -43,37 +46,96 @@ func attachWorker(ctx context.Context, handle, worker func(io.Reader, io.Writer)
 	return errors.Join(hostErr, <-workerDone)
 }
 
-func workerCommand(role string) string {
-	switch role {
-	case plan.Coordinator:
-		return "DELEGATE\n"
-	case plan.PRReader:
-		return "CALL " + plan.PRRead + "\n"
-	case plan.CheckReader:
-		return "CALL " + plan.ChecksList + "\n"
-	}
-	return "unexpected role\n"
+const initialized = `{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n"
+
+var initialize = fmt.Sprintf(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":%q,"capabilities":{},"clientInfo":{"name":"test-worker","version":"1"}}}`, mcp.ProtocolVersion) + "\n"
+
+type workerCall struct {
+	tool    string
+	args    string
+	want    string
+	inspect func(mcp.Result)
 }
 
-func script(command, extra string, afterStart func() error) func(io.Reader, io.Writer) error {
+func (call workerCall) frame(id int) string {
+	return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%q,"arguments":%s}}`+"\n",
+		id, call.tool, call.args)
+}
+
+func delegation(role string) workerCall {
+	return workerCall{tool: "grants.delegate", args: fmt.Sprintf(`{"role":%q}`, role)}
+}
+
+func readAction(action string) workerCall {
+	return workerCall{tool: "actions.call", args: fmt.Sprintf(`{"action":%q,"key":%q}`, action, "runtime-"+action)}
+}
+
+func workerCalls(role string, checks bool) []workerCall {
+	switch role {
+	case plan.Coordinator:
+		calls := []workerCall{delegation(plan.PRReader)}
+		if checks {
+			calls = append(calls, delegation(plan.CheckReader))
+		}
+		return calls
+	case plan.PRReader:
+		return []workerCall{readAction(plan.PRRead)}
+	case plan.CheckReader:
+		return []workerCall{readAction(plan.ChecksList)}
+	}
+	return nil
+}
+
+func script(calls []workerCall, extra string, afterInitialize func() error) func(io.Reader, io.Writer) error {
 	return func(input io.Reader, output io.Writer) error {
-		reader := bufio.NewReader(input)
-		if _, err := io.WriteString(output, "READY\n"); err != nil {
+		decoder := json.NewDecoder(input)
+		if _, err := io.WriteString(output, initialize); err != nil {
 			return err
 		}
-		if line, err := reader.ReadString('\n'); err != nil || line != "START\n" {
-			return errors.New("expected START")
+		var init struct {
+			Result struct {
+				ProtocolVersion string
+			}
 		}
-		if afterStart != nil {
-			if err := afterStart(); err != nil {
+		if err := decoder.Decode(&init); err != nil || init.Result.ProtocolVersion != mcp.ProtocolVersion {
+			return fmt.Errorf("invalid initialize response: %v", err)
+		}
+		if _, err := io.WriteString(output, initialized); err != nil {
+			return err
+		}
+		if afterInitialize != nil {
+			if err := afterInitialize(); err != nil {
 				return err
 			}
 		}
-		if _, err := io.WriteString(output, command); err != nil {
-			return err
-		}
-		if line, err := reader.ReadString('\n'); err != nil || line != "OK\n" {
-			return errors.New("expected OK")
+		for i, call := range calls {
+			if _, err := io.WriteString(output, call.frame(i+1)); err != nil {
+				return err
+			}
+			var reply struct {
+				ID     int
+				Error  json.RawMessage
+				Result struct {
+					StructuredContent mcp.Result
+				}
+			}
+			if err := decoder.Decode(&reply); err != nil {
+				return err
+			}
+			want := call.want
+			if want == "" {
+				want = "ok"
+			}
+			got := reply.Result.StructuredContent.Decision
+			if len(reply.Error) != 0 {
+				got = "rpc_error"
+			}
+			if reply.ID != i+1 || got != want {
+				return fmt.Errorf("call %d to %s returned %s, want %s", i+1, call.tool, got, want)
+			}
+			if call.inspect != nil {
+				call.inspect(reply.Result.StructuredContent)
+			}
 		}
 		if extra != "" {
 			_, err := io.WriteString(output, extra)
@@ -139,7 +201,7 @@ func TestRuntimeAccountingAndSingleUseAcrossRestart(t *testing.T) {
 				if !hasDeadline || time.Until(deadline) > maxRuntime {
 					return errors.New("runtime has no bounded deadline")
 				}
-				return attachWorker(ctx, handle, script(workerCommand(role), "", nil))
+				return attachWorker(ctx, handle, script(workerCalls(role, checks), "", nil))
 			})
 			enableRunner(t, s, runner)
 			denied(t, s, Request{Op: OpRun, GrantID: grant, Repo: resource.Repo}, errInvalidRequest)
@@ -193,42 +255,68 @@ func TestRuntimeRejectsBadAttachedStreams(t *testing.T) {
 	tests := []struct {
 		name       string
 		role       string
-		command    string
+		calls      []workerCall
 		extra      string
 		attach     string
 		wantUsed   int
 		wantReason string
 	}{
-		{"coordinator spoof", plan.Coordinator, "DELEGATE uid-501 grant-1\n", "", "", 0, "invalid_worker_protocol"},
-		{"sibling action", plan.PRReader, "CALL " + plan.ChecksList + "\n", "", "", 0, "invalid_worker_protocol"},
-		{"human operation", plan.PRReader, "REVOKE grant-1\n", "", "", 0, "invalid_worker_protocol"},
-		{"extra command", plan.PRReader, "", "CALL " + plan.PRRead + "\n", "", 1, "invalid_worker_protocol"},
-		{"pipelined command", plan.PRReader, "CALL " + plan.PRRead + "\nCALL " + plan.PRRead + "\n", "", "", 0, "invalid_worker_protocol"},
-		{"oversized command", plan.PRReader, strings.Repeat("a", 256) + "\n", "", "", 0, "invalid_worker_protocol"},
-		{"nil attachment", plan.Coordinator, "", "", "nil", 0, "invalid_worker_protocol"},
-		{"double attachment", plan.PRReader, "", "", "double", 1, "invalid_worker_protocol"},
-		{"no attachment", plan.Coordinator, "", "", "none", 0, "launcher_failed"},
+		{name: "coordinator spoof", role: plan.Coordinator, calls: []workerCall{
+			{tool: "grants.delegate", args: `{"role":"pr-reader","actor_id":"uid-501","grant_id":"grant-1"}`, want: "rpc_error"},
+		}, wantReason: "invalid_worker_protocol"},
+		{name: "sibling action", role: plan.PRReader, calls: []workerCall{
+			{tool: "actions.call", args: `{"action":"github.checks.list","key":"other"}`, want: "denied"},
+		}, wantReason: "broker_denied"},
+		{name: "human operation", role: plan.PRReader, calls: []workerCall{
+			{tool: "grants.revoke", args: `{"grant_id":"grant-1"}`, want: "rpc_error"},
+		}, wantReason: "invalid_worker_protocol"},
+		{name: "resource spoof", role: plan.PRReader, calls: []workerCall{
+			{tool: "actions.call", args: `{"action":"github.pr.read","key":"other","repo":"outside/scope","pr":999}`, want: "rpc_error"},
+		}, wantReason: "invalid_worker_protocol"},
+		{name: "unapproved child", role: plan.Coordinator, calls: []workerCall{
+			{tool: "grants.delegate", args: `{"role":"uid-501"}`, want: "denied"},
+		}, wantReason: "broker_denied"},
+		{name: "duplicate delegation", role: plan.Coordinator, calls: []workerCall{
+			delegation(plan.PRReader), {tool: "grants.delegate", args: `{"role":"pr-reader"}`, want: "denied"},
+		}, wantReason: "broker_denied"},
+		{name: "incomplete delegation", role: plan.Coordinator, calls: []workerCall{delegation(plan.PRReader)}, wantReason: "invalid_worker_protocol"},
+		{name: "missing read", role: plan.PRReader, calls: []workerCall{}, wantReason: "invalid_worker_protocol"},
+		{name: "extra command", role: plan.PRReader, extra: "{}\n", wantUsed: 1, wantReason: "invalid_worker_protocol"},
+		{name: "pipelined reads", role: plan.PRReader, attach: "pipeline", wantUsed: 1, wantReason: "broker_denied"},
+		{name: "oversized command", role: plan.PRReader, calls: []workerCall{}, extra: strings.Repeat("a", mcp.MaxRequestBytes) + "\n", wantReason: "invalid_worker_protocol"},
+		{name: "nil attachment", role: plan.Coordinator, attach: "nil", wantReason: "invalid_worker_protocol"},
+		{name: "double attachment", role: plan.PRReader, attach: "double", wantUsed: 1, wantReason: "invalid_worker_protocol"},
+		{name: "no attachment", role: plan.Coordinator, attach: "none", wantReason: "launcher_failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			s := openService(t, dir, clockTime)
+			s := openService(t, t.TempDir(), clockTime)
 			grant := approveGrant(t, s, true)
 			enableRunner(t, s, runnerFunc(func(ctx context.Context, role string, handle func(io.Reader, io.Writer) error) error {
 				if role != tt.role {
-					return attachWorker(ctx, handle, script(workerCommand(role), "", nil))
+					return attachWorker(ctx, handle, script(workerCalls(role, true), "", nil))
 				}
 				switch tt.attach {
 				case "nil":
 					return handle(nil, nil)
 				case "none":
 					return nil
+				case "pipeline":
+					read := readAction(plan.PRRead)
+					another := workerCall{tool: "actions.call", args: `{"action":"github.pr.read","key":"pipelined"}`}
+					input := initialize + initialized + read.frame(1) + another.frame(2)
+					var output bytes.Buffer
+					err := handle(strings.NewReader(input), &output)
+					if !strings.Contains(output.String(), "read_already_completed") {
+						t.Errorf("pipelined read did not get a terminal denial: %s", &output)
+					}
+					return err
 				}
-				command := tt.command
-				if command == "" {
-					command = workerCommand(role)
+				calls := tt.calls
+				if calls == nil {
+					calls = workerCalls(role, true)
 				}
-				err := attachWorker(ctx, handle, script(command, tt.extra, nil))
+				err := attachWorker(ctx, handle, script(calls, tt.extra, nil))
 				if tt.attach == "double" {
 					_ = handle(nil, nil)
 				}
@@ -256,7 +344,7 @@ func TestRuntimeRevocationExpiryAndShutdown(t *testing.T) {
 			prStarted := make(chan struct{})
 			release := make(chan struct{})
 			cancel := enableRunner(t, s, runnerFunc(func(ctx context.Context, role string, handle func(io.Reader, io.Writer) error) error {
-				return attachWorker(ctx, handle, script(workerCommand(role), "", func() error {
+				return attachWorker(ctx, handle, script(workerCalls(role, true), "", func() error {
 					if role == plan.PRReader {
 						close(prStarted)
 						select {
@@ -317,4 +405,179 @@ func TestRuntimeDoesNotStartAnInactiveGrant(t *testing.T) {
 	denied(t, s, Request{Op: OpRun, GrantID: revoked}, errGrant)
 	now.Store(clockTime().Add(maxDuration).UnixNano())
 	denied(t, s, Request{Op: OpRun, GrantID: expired}, errGrant)
+}
+
+func TestRuntimeMCPExposesOnlyBoundScopeAndProjectedData(t *testing.T) {
+	s := openService(t, t.TempDir(), clockTime)
+	grant := approveGrant(t, s, true)
+	expectData := func(want string) func(mcp.Result) {
+		return func(result mcp.Result) {
+			got, err := json.Marshal(result.Data)
+			if err != nil || string(got) != want {
+				t.Errorf("unexpected MCP data %s, want %s: %v", got, want, err)
+			}
+		}
+	}
+	enableRunner(t, s, runnerFunc(func(ctx context.Context, role string, handle func(io.Reader, io.Writer) error) error {
+		var discovery, read string
+		switch role {
+		case plan.Coordinator:
+			discovery = `{"action":"","children":["pr-reader","check-reader"],"role":"coordinator"}`
+		case plan.PRReader:
+			discovery = `{"action":"github.pr.read","children":[],"role":"pr-reader"}`
+			read = `{"pr":{"draft":false,"head":"` + offlineHead + `","title":"Offline review"}}`
+		case plan.CheckReader:
+			discovery = `{"action":"github.checks.list","children":[],"role":"check-reader"}`
+			read = `{"checks":[{"name":"offline","status":"completed"}]}`
+		}
+		summary := fmt.Sprintf(`{"cap":%d,"deadline":%q,"pr":%d,"repo":%q,"role":%q}`, maxCap,
+			clockTime().Add(maxDuration).UTC().Format(time.RFC3339), resource.PR, resource.Repo, role)
+		calls := []workerCall{
+			{tool: "actions.discover", args: "{}", inspect: expectData(discovery)},
+			{tool: "plans.preview", args: "{}", inspect: expectData(summary)},
+		}
+		actions := workerCalls(role, true)
+		if read != "" {
+			actions[0].inspect = expectData(read)
+		}
+		return attachWorker(ctx, handle, script(append(calls, actions...), "", nil))
+	}))
+	send(t, s, Request{Op: OpRun, GrantID: grant})
+	waitRuntime(t, s)
+	result := send(t, s, Request{Op: OpReceipt, GrantID: grant})
+	if result.Run.State != "completed" || result.Receipt.Used != 2 {
+		t.Fatalf("unexpected MCP run: %+v, %+v", result.Run, result.Receipt)
+	}
+}
+
+func TestRuntimeMCPStopsWhenBudgetIsExhausted(t *testing.T) {
+	s := openService(t, t.TempDir(), clockTime)
+	request := previewReq(true)
+	request.Cap = 1
+	p := send(t, s, request).Preview
+	grant := send(t, s, decisionReq(OpApprove, p)).Receipt.RootGrantID
+	var denial mcp.Result
+	enableRunner(t, s, runnerFunc(func(ctx context.Context, role string, handle func(io.Reader, io.Writer) error) error {
+		calls := workerCalls(role, true)
+		if role == plan.CheckReader {
+			calls[0].want = "denied"
+			calls[0].inspect = func(result mcp.Result) { denial = result }
+		}
+		return attachWorker(ctx, handle, script(calls, "", nil))
+	}))
+	send(t, s, Request{Op: OpRun, GrantID: grant})
+	waitRuntime(t, s)
+	result := send(t, s, Request{Op: OpReceipt, GrantID: grant})
+	if result.Run.State != "failed" || result.Run.Reason != "broker_denied" ||
+		!slices.Equal(result.Run.Roles, []string{plan.Coordinator, plan.PRReader}) {
+		t.Fatalf("unexpected budget-limited run: %+v", result.Run)
+	}
+	if denial.Decision != "denied" || denial.Reason != "budget_exhausted" || denial.Data != nil {
+		t.Fatalf("unexpected MCP budget denial: %+v", denial)
+	}
+	receipt := result.Receipt
+	if receipt.Used != 1 || len(receipt.Calls) != 2 || len(receipt.Calls[0].Attempts) != 1 ||
+		receipt.Calls[1].ActorID != plan.CheckReader || receipt.Calls[1].Reason != denial.Reason ||
+		len(receipt.Calls[1].Attempts) != 0 {
+		t.Fatalf("budget denial did not reconcile with receipt: %+v", receipt)
+	}
+}
+
+func TestRuntimeMCPProposesThroughHumanReview(t *testing.T) {
+	s := openService(t, t.TempDir(), clockTime)
+	approved := send(t, s, previewReq(false)).Preview
+	grant := send(t, s, decisionReq(OpApprove, approved)).Receipt.RootGrantID
+	var launches []string
+	var agentPreview mcp.Result
+	enableRunner(t, s, runnerFunc(func(ctx context.Context, role string, handle func(io.Reader, io.Writer) error) error {
+		launches = append(launches, role)
+		calls := []workerCall{{
+			tool: "plans.preview", args: `{"checks":true,"duration_seconds":181,"cap":2}`, want: "needs_approval",
+			inspect: func(result mcp.Result) { agentPreview = result },
+		}}
+		return attachWorker(ctx, handle, script(calls, "", nil))
+	}))
+	send(t, s, Request{Op: OpRun, GrantID: grant})
+	waitRuntime(t, s)
+	result := send(t, s, Request{Op: OpReceipt, GrantID: grant})
+	p := result.Run.Preview
+	if result.Run.State != "needs_approval" || p == nil || result.Run.Reason != "" ||
+		!slices.Equal(launches, []string{plan.Coordinator}) || len(result.Run.Roles) != 0 {
+		t.Fatalf("unexpected review status: %+v, launches %v", result.Run, launches)
+	}
+	wirePreview, _ := json.Marshal(agentPreview.Data)
+	if want := fmt.Sprintf(`{"digest":%q,"version":%d}`, p.Digest, p.Version); string(wirePreview) != want {
+		t.Fatalf("agent did not receive the pending proposal reference: %s, want %s", wirePreview, want)
+	}
+	if p.Version != approved.Version+1 || !validDigest(p.Digest) || p.Plan.Resource != resource ||
+		p.Plan.Cap != 2 || p.Plan.Duration != 181*time.Second || len(p.Plan.Actions) != 2 || len(p.Diff) == 0 {
+		t.Fatalf("unexpected pending preview: %+v", p)
+	}
+	if result.Receipt.Used != 0 || len(result.Receipt.Calls) != 0 || result.Receipt.Cap != approved.Plan.Cap ||
+		result.Receipt.Digest != approved.Digest {
+		t.Fatalf("proposal changed its active grant: %+v", result.Receipt)
+	}
+	nextGrant := fmt.Sprintf("grant-%d", p.Version)
+	denied(t, s, Request{Op: OpReceipt, GrantID: nextGrant}, errGrant)
+	denied(t, s, Request{Op: OpRun, GrantID: grant}, errRuntimeUsed)
+
+	p.Plan.Actions[0].Fields[0] = "modified"
+	p.Diff[0] = "modified"
+	again := send(t, s, Request{Op: OpReceipt, GrantID: grant}).Run.Preview
+	if again.Plan.Actions[0].Fields[0] == "modified" || again.Diff[0] == "modified" {
+		t.Fatalf("run status exposed a mutable human preview: %+v", again)
+	}
+	wrong := decisionReq(OpApprove, again)
+	wrong.Digest = approved.Digest
+	denied(t, s, wrong, errProposal)
+	receipt := send(t, s, decisionReq(OpApprove, again)).Receipt
+	if receipt.RootGrantID != nextGrant || receipt.Digest != again.Digest || receipt.Cap != 2 ||
+		receipt.Baseline != (plan.VersionRef{Version: approved.Version, Digest: approved.Digest}) {
+		t.Fatalf("human approval did not issue the reviewed grant: %+v", receipt)
+	}
+}
+
+func TestRuntimeMCPRejectsOutOfPolicyProposals(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		role  string
+		first []workerCall
+		args  string
+		want  string
+	}{
+		{name: "reader", role: plan.PRReader, args: `{"checks":true,"duration_seconds":60,"cap":2}`, want: "broker_denied"},
+		{name: "after delegation", role: plan.Coordinator, first: []workerCall{delegation(plan.PRReader)},
+			args: `{"checks":true,"duration_seconds":60,"cap":2}`, want: "broker_denied"},
+		{name: "cap", role: plan.Coordinator, args: fmt.Sprintf(`{"checks":true,"duration_seconds":60,"cap":%d}`, maxCap+1), want: "invalid_worker_protocol"},
+		{name: "duration", role: plan.Coordinator, args: fmt.Sprintf(`{"checks":true,"duration_seconds":%d,"cap":2}`, int(maxDuration/time.Second)+1),
+			want: "invalid_worker_protocol"},
+		{name: "resource", role: plan.Coordinator, args: `{"checks":true,"duration_seconds":60,"cap":2,"repo":"outside/scope"}`,
+			want: "invalid_worker_protocol"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := openService(t, t.TempDir(), clockTime)
+			grant := approveGrant(t, s, false)
+			enableRunner(t, s, runnerFunc(func(ctx context.Context, role string, handle func(io.Reader, io.Writer) error) error {
+				calls := workerCalls(role, false)
+				if role == test.role {
+					want := "denied"
+					if test.want == "invalid_worker_protocol" {
+						want = "rpc_error"
+					}
+					calls = append(slices.Clone(test.first), workerCall{tool: "plans.preview", args: test.args, want: want})
+				}
+				return attachWorker(ctx, handle, script(calls, "", nil))
+			}))
+			send(t, s, Request{Op: OpRun, GrantID: grant})
+			waitRuntime(t, s)
+			result := send(t, s, Request{Op: OpReceipt, GrantID: grant})
+			if result.Run.State != "failed" || result.Run.Reason != test.want || result.Run.Preview != nil ||
+				result.Receipt.Used != 0 {
+				t.Fatalf("want failed run with reason %q, no preview, and no usage, got %+v, %+v", test.want, result.Run, result.Receipt)
+			}
+			if p := send(t, s, previewReq(true)).Preview; p.Version != 2 {
+				t.Fatalf("invalid MCP proposal allocated a human preview: %+v", p)
+			}
+		})
+	}
 }

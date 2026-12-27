@@ -1,4 +1,4 @@
-// Package worker implements the offline, in-container isolation probe.
+// Package worker verifies container isolation and runs the scripted MCP client.
 package worker
 
 import (
@@ -10,42 +10,17 @@ import (
 )
 
 func Run(role string, in io.Reader, out io.Writer) error {
-	var action string
 	switch role {
-	case plan.Coordinator:
-		action = "DELEGATE\n"
-	case plan.PRReader:
-		action = "CALL " + plan.PRRead + "\n"
-	case plan.CheckReader:
-		action = "CALL " + plan.ChecksList + "\n"
+	case plan.Coordinator, plan.PRReader, plan.CheckReader:
 	default:
 		return errors.New("invalid worker role")
 	}
 	if err := verifyIsolation(); err != nil {
 		return err
 	}
-	return runProtocol(action, in, out)
-}
-
-func runProtocol(action string, in io.Reader, out io.Writer) error {
-	if _, err := io.WriteString(out, "READY\n"); err != nil {
-		return err
-	}
-	if err := expect(in, "START\n"); err != nil {
-		return err
-	}
-	if _, err := io.WriteString(out, action); err != nil {
-		return err
-	}
-	return expect(in, "OK\n")
-}
-
-func expect(in io.Reader, token string) error {
-	data := make([]byte, len(token))
-	if _, err := io.ReadFull(in, data); err != nil || string(data) != token {
-		return errors.New("invalid worker command from launcher")
-	}
-	return nil
+	return withRelay(in, out, func(conn io.ReadWriter) error {
+		return runProtocol(role, conn, conn)
+	})
 }
 
 func verifyEnvironment(env []string) error {

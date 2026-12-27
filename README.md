@@ -73,7 +73,7 @@ The Unix socket and SQLite ledger live in `~/.agent-security` by default. Keep t
 
 The broker authenticates human commands through the host-only Unix socket and trusts processes running under the same OS account. Approval, receipts, and revocation are available through the local broker. The human CLI makes no GitHub requests.
 
-## Run the Docker isolation probe
+## Run the Docker isolation and MCP probe
 
 Use a local Linux Docker engine, including Docker Desktop's Linux engine on macOS. Build the host CLI as above. This caches the Go dependencies for the offline worker build. Set `docker_socket` to that engine's absolute Unix socket path and set `worker_arch` to `arm64` or `amd64` to match the engine.
 
@@ -119,4 +119,8 @@ agent-security --state "$state" receipt show grant-1
 
 `grant run` starts the probe asynchronously. Repeat `receipt show` while the runtime state is `running`. A `completed` run shows the verified roles and the audited calls to the fake GitHub adapter. A `failed` run shows a reason. A `used` status after restarting the broker means the durable record shows the grant already started a run. Each grant starts the probe once, including grants with failed runs. Use a new preview and approval for a repeat run. Revocation and expiration still apply to the grant.
 
-The launcher starts one container per role with `--network none`, a read-only root, no capabilities, no-new-privileges, and no host mounts. Before sending `READY`, each worker verifies its UID and GID, process restrictions, root filesystem, environment, Docker socket paths, loopback-only network, and lack of an external IPv4 route. The route check sends no packets. Workers exchange fixed messages over their attached streams and call only the offline fixture adapter through the broker. The probe uses no MCP endpoint, live GitHub adapter, or model provider.
+The launcher starts one container per role with `--network none`, a read-only root, no capabilities, no-new-privileges, and no host mounts. Before starting MCP, each worker verifies its UID and GID, process restrictions, root filesystem, environment, Docker socket paths, loopback-only network, and lack of an external IPv4 route. The route check sends no packets.
+
+The scripted client speaks MCP 2025-11-25 over an abstract Unix socket inside its container's network namespace. The relay accepts a single peer and checks its process ID, UID, and GID before forwarding newline-delimited JSON-RPC over launcher-attached stdio. The broker derives the caller's role and grant from that attached session.
+
+Each script discovers its scoped actions and reads a summary of its approved plan. The coordinator delegates to the approved children, and each reader calls its one scoped GitHub read against the broker's offline fixture data. The script stops on a non-success decision. An explicit plan proposal from a coordinator client ends the current run and opens a human review. A `needs_approval` receipt shows the proposed permission diff, version, digest, and the same approve and reject commands as the human plan preview.

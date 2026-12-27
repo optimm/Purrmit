@@ -43,6 +43,15 @@ func printResponse(out io.Writer, stateArg string, request control.Request, resp
 			for _, role := range response.Run.Roles {
 				fmt.Fprintf(&output, "  Verified role %q\n", role)
 			}
+			if response.Run.State == "needs_approval" {
+				preview := response.Run.Preview
+				if preview == nil || preview.Version <= 0 || !validDigest(preview.Digest) {
+					return errors.New("broker did not return a valid runtime plan preview")
+				}
+				fmt.Fprintln(&output)
+				formatPreview(&output, *preview)
+				formatDecisionCommands(&output, stateArg, *preview)
+			}
 		}
 	case control.OpReject:
 		if response.Rejected != request.Version {
