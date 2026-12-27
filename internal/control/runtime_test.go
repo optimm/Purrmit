@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-security/internal/github"
 	"agent-security/internal/mcp"
 	"agent-security/internal/plan"
 )
@@ -178,6 +179,59 @@ func waitRuntime(t *testing.T, s *Service) {
 		close(done)
 	}()
 	awaitSignal(t, done)
+}
+
+type adapterFunc func(github.Request) (github.Response, error)
+
+func (f adapterFunc) Do(req github.Request) (github.Response, error) { return f(req) }
+
+func TestLiveRuntimeAdapterFailureAndRevocation(t *testing.T) {
+	app := github.AppConfig{AppID: 1, InstallationID: 2, RepositoryID: 3}
+	s, err := NewWithGitHubApp(t.TempDir(), human, resource, clockTime, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := approveGrant(t, s, false)
+	run := Request{Op: OpRun, GrantID: grant}
+	var launches atomic.Int32
+	enableRunner(t, s, runnerFunc(func(ctx context.Context, role string, handle func(io.Reader, io.Writer) error) error {
+		launches.Add(1)
+		return attachWorker(ctx, handle, script(workerCalls(role, false), "", nil))
+	}))
+	s.newApp = func(context.Context, github.AppConfig, plan.Resource, bool) (github.Adapter, error) {
+		return nil, errors.New("sensitive adapter failure")
+	}
+	denied(t, s, run, errRuntime)
+	before := send(t, s, Request{Op: OpReceipt, GrantID: grant})
+	if launches.Load() != 0 || before.Receipt.RuntimeUsed || before.Receipt.Used != 0 {
+		t.Fatalf("adapter setup failure launched a workload or used the grant: %+v", before.Receipt)
+	}
+
+	entered, cancelled := make(chan struct{}), make(chan struct{})
+	s.newApp = func(ctx context.Context, cfg github.AppConfig, bound plan.Resource, checks bool) (github.Adapter, error) {
+		deadline, hasDeadline := ctx.Deadline()
+		if cfg != app || bound != resource || checks || !hasDeadline || time.Until(deadline) > maxRuntime {
+			t.Fatalf("adapter did not bind to the approved configuration: %+v %+v %t %v", cfg, bound, checks, deadline)
+		}
+		return adapterFunc(func(req github.Request) (github.Response, error) {
+			if req.Action != plan.PRRead || req.Resource != resource || req.Page != 1 {
+				return github.Response{}, errors.New("unexpected request scope")
+			}
+			close(entered)
+			<-ctx.Done()
+			close(cancelled)
+			return github.Response{}, ctx.Err()
+		}), nil
+	}
+	send(t, s, run)
+	awaitSignal(t, entered)
+	send(t, s, Request{Op: OpRevoke, GrantID: grant})
+	awaitSignal(t, cancelled)
+	waitRuntime(t, s)
+	after := send(t, s, Request{Op: OpReceipt, GrantID: grant})
+	if after.Run.State != "failed" || after.Run.Reason != "revoked" || after.Receipt.Used != 1 || after.Receipt.Pin != "" {
+		t.Fatalf("revocation did not stop and account for the live job: %+v, %+v", after.Run, after.Receipt)
+	}
 }
 
 func TestRuntimeAccountingAndSingleUseAcrossRestart(t *testing.T) {

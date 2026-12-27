@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"agent-security/internal/control"
+	"agent-security/internal/github"
 	"agent-security/internal/ledger"
 	"agent-security/internal/plan"
 )
@@ -24,7 +25,7 @@ func printResponse(out io.Writer, stateArg string, request control.Request, resp
 		if response.Preview.Version <= 0 || !validDigest(response.Preview.Digest) {
 			return errors.New("broker returned an invalid preview version or digest")
 		}
-		formatPreview(&output, *response.Preview)
+		formatPreview(&output, *response.Preview, response.GitHubApp)
 		formatDecisionCommands(&output, stateArg, *response.Preview)
 	case control.OpApprove, control.OpRun, control.OpRevoke, control.OpReceipt:
 		if response.Receipt == nil || response.Receipt.RootGrantID == "" {
@@ -33,7 +34,7 @@ func printResponse(out io.Writer, stateArg string, request control.Request, resp
 		if request.Op == control.OpRun && response.Run == nil {
 			return errors.New("broker did not return a runtime status")
 		}
-		formatReceipt(&output, *response.Receipt)
+		formatReceipt(&output, *response.Receipt, response.GitHubApp)
 		if response.Run != nil {
 			fmt.Fprintf(&output, "\nRuntime %q", response.Run.State)
 			if response.Run.Reason != "" {
@@ -49,7 +50,7 @@ func printResponse(out io.Writer, stateArg string, request control.Request, resp
 					return errors.New("broker did not return a valid runtime plan preview")
 				}
 				fmt.Fprintln(&output)
-				formatPreview(&output, *preview)
+				formatPreview(&output, *preview, response.GitHubApp)
 				formatDecisionCommands(&output, stateArg, *preview)
 			}
 		}
@@ -79,9 +80,17 @@ func formatDecisionCommands(output *strings.Builder, stateArg string, preview pl
 	fmt.Fprintf(output, "  %s plan reject %d --digest %s\n", command, preview.Version, preview.Digest)
 }
 
-func formatPreview(output *strings.Builder, preview plan.Preview) {
+func upstreamDescription(app *github.AppConfig) string {
+	if app == nil {
+		return "GitHub mode is offline fixture."
+	}
+	return fmt.Sprintf("GitHub mode is live GitHub App (App ID %d, installation ID %d, repository ID %d).", app.AppID, app.InstallationID, app.RepositoryID)
+}
+
+func formatPreview(output *strings.Builder, preview plan.Preview, app *github.AppConfig) {
 	p := preview.Plan
 	fmt.Fprintf(output, "Plan version %d for %s PR #%d\n", preview.Version, p.Resource.Repo, p.Resource.PR)
+	fmt.Fprintln(output, upstreamDescription(app))
 	fmt.Fprintf(output, "Requested by %s\n", p.Creator)
 	fmt.Fprintf(output, "Deadline %s (%s from preview)\n", formatTime(p.Deadline), p.Duration)
 	fmt.Fprintf(output, "Shared request cap %d upstream requests\n", p.Cap)
@@ -109,8 +118,9 @@ func formatPreview(output *strings.Builder, preview plan.Preview) {
 	}
 }
 
-func formatReceipt(output *strings.Builder, receipt ledger.Receipt) {
+func formatReceipt(output *strings.Builder, receipt ledger.Receipt, app *github.AppConfig) {
 	fmt.Fprintf(output, "Grant %s for %s PR #%d\n", receipt.RootGrantID, receipt.Resource.Repo, receipt.Resource.PR)
+	fmt.Fprintln(output, upstreamDescription(app))
 	fmt.Fprintf(output, "Plan version %d | SHA-256 digest %s\n", receipt.Version, receipt.Digest)
 	if receipt.Baseline.Version != 0 {
 		fmt.Fprintf(output, "Reviewed against approved plan version %d\n", receipt.Baseline.Version)

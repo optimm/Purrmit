@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-security/internal/github"
 	"agent-security/internal/plan"
 )
 
@@ -54,6 +55,60 @@ func previewReq(checks bool) Request {
 
 func decisionReq(op string, p *plan.Preview) Request {
 	return Request{Op: op, Version: p.Version, Digest: p.Digest}
+}
+
+func TestGitHubAppStateBinding(t *testing.T) {
+	app := github.AppConfig{AppID: 1, InstallationID: 2, RepositoryID: 3}
+	offlineDir := t.TempDir()
+	offline := openService(t, offlineDir, clockTime)
+	offlineGrant := approveGrant(t, offline, false)
+	if _, err := NewWithGitHubApp(offlineDir, human, resource, clockTime, app); err != errHistoryMode {
+		t.Fatalf("live mode reopened offline approvals: %v", err)
+	}
+	if err := os.Remove(filepath.Join(offlineDir, stateFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewWithGitHubApp(offlineDir, human, resource, clockTime, app); err != errHistory {
+		t.Fatalf("live mode opened an old ledger without its control state: %v", err)
+	}
+	if _, err := os.Stat(offline.grantPath(grantVersion(offlineGrant))); err != nil {
+		t.Fatal(err)
+	}
+
+	liveDir := t.TempDir()
+	live, err := NewWithGitHubApp(liveDir, human, resource, clockTime, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := send(t, live, previewReq(true))
+	if preview.GitHubApp == nil || *preview.GitHubApp != app {
+		t.Fatalf("preview mode = %+v, want %+v", preview.GitHubApp, app)
+	}
+	preview.GitHubApp.AppID++ // Responses do not expose the service's configuration.
+	approval := send(t, live, decisionReq(OpApprove, preview.Preview))
+	if approval.GitHubApp == nil || *approval.GitHubApp != app {
+		t.Fatalf("approval mode = %+v, want %+v", approval.GitHubApp, app)
+	}
+	if _, err := New(liveDir, human, resource, clockTime); err != errHistoryMode {
+		t.Fatalf("offline mode reopened live approvals: %v", err)
+	}
+	for _, other := range []github.AppConfig{
+		{AppID: 2, InstallationID: 2, RepositoryID: 3},
+		{AppID: 1, InstallationID: 3, RepositoryID: 3},
+		{AppID: 1, InstallationID: 2, RepositoryID: 4},
+	} {
+		if _, err := NewWithGitHubApp(liveDir, human, resource, clockTime, other); err != errHistoryMode {
+			t.Fatalf("foreign App configuration %+v reopened live approvals: %v", other, err)
+		}
+	}
+	live, err = NewWithGitHubApp(liveDir, human, resource, clockTime, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := send(t, live, Request{Op: OpReceipt, GrantID: approval.Receipt.RootGrantID})
+	if restored.GitHubApp == nil || *restored.GitHubApp != app || restored.Receipt.Digest != preview.Preview.Digest {
+		t.Fatalf("restored receipt lost its approval binding: %+v", restored)
+	}
 }
 
 func TestExactPolicyAndDecision(t *testing.T) {

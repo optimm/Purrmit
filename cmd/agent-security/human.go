@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agent-security/internal/control"
+	"agent-security/internal/github"
 	"agent-security/internal/launcher"
 	"agent-security/internal/plan"
 	"agent-security/internal/transport"
@@ -26,6 +27,7 @@ type humanCommand struct {
 	state   string
 	request control.Request
 	runtime launcher.Docker
+	app     *github.AppConfig
 }
 
 func runHuman(ctx context.Context, args []string, out io.Writer) error {
@@ -52,7 +54,11 @@ func runHuman(ctx context.Context, args []string, out io.Writer) error {
 		var service *control.Service
 		err := transport.ServeWithShutdown(ctx, dir, func(human string) (func(control.Request) (control.Response, error), error) {
 			var err error
-			service, err = control.New(dir, human, resource, time.Now)
+			if command.app == nil {
+				service, err = control.New(dir, human, resource, time.Now)
+			} else {
+				service, err = control.NewWithGitHubApp(dir, human, resource, time.Now, *command.app)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -61,7 +67,7 @@ func runHuman(ctx context.Context, args []string, out io.Writer) error {
 					return nil, err
 				}
 			}
-			if _, err := fmt.Fprintf(out, "Starting broker for %s PR #%d as %s. Run plan preview in a second terminal. Press Ctrl-C to stop.\n", resource.Repo, resource.PR, human); err != nil {
+			if _, err := fmt.Fprintf(out, "Starting broker for %s PR #%d as %s.\n%s\nRun plan preview in a second terminal. Press Ctrl-C to stop.\n", resource.Repo, resource.PR, human, upstreamDescription(command.app)); err != nil {
 				return nil, fmt.Errorf("write startup message: %w", err)
 			}
 			return service.Handle, nil
@@ -97,15 +103,15 @@ func parseHuman(args []string) (humanCommand, error) {
 	if len(args) == 0 {
 		return humanCommand{}, errors.New("expected serve, plan, grant or receipt")
 	}
-	request, err := parseHumanCommand(args[0], args[1:], &command.runtime)
+	request, err := parseHumanCommand(args[0], args[1:], &command)
 	command.request = request
 	return command, err
 }
 
-func parseHumanCommand(command string, args []string, runtime *launcher.Docker) (control.Request, error) {
+func parseHumanCommand(command string, args []string, options *humanCommand) (control.Request, error) {
 	switch command {
 	case serveOp:
-		return parseResource(serveOp, args, runtime)
+		return parseResource(serveOp, args, options)
 	case "plan":
 		if len(args) > 0 {
 			switch args[0] {
@@ -134,20 +140,24 @@ func parseHumanCommand(command string, args []string, runtime *launcher.Docker) 
 	}
 }
 
-func parseResource(op string, args []string, runtime *launcher.Docker) (control.Request, error) {
+func parseResource(op string, args []string, options *humanCommand) (control.Request, error) {
 	request := control.Request{Op: op}
 	var pr, cap string
+	var appID, installationID, repositoryID string
 	flags := flag.NewFlagSet(op, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&request.Repo, "repo", "", "GitHub repository as OWNER/REPO")
 	flags.StringVar(&pr, "pr", "", "pull request number")
-	if runtime == nil {
+	if options == nil {
 		flags.DurationVar(&request.Duration, "duration", 0, "approval window")
 		flags.StringVar(&cap, "cap", "", "shared upstream request cap")
 		flags.BoolVar(&request.Checks, "checks", false, "include permission to list checks")
 	} else {
-		flags.StringVar(&runtime.Image, "runtime-image", "", "local Docker image ID")
-		flags.StringVar(&runtime.Socket, "docker-socket", "", "absolute path to a Docker Unix socket")
+		flags.StringVar(&options.runtime.Image, "runtime-image", "", "local Docker image ID")
+		flags.StringVar(&options.runtime.Socket, "docker-socket", "", "absolute path to a Docker Unix socket")
+		flags.StringVar(&appID, "github-app-id", "", "GitHub App ID")
+		flags.StringVar(&installationID, "github-installation-id", "", "GitHub App installation ID")
+		flags.StringVar(&repositoryID, "github-repository-id", "", "GitHub repository ID")
 	}
 	if err := flags.Parse(args); err != nil {
 		return control.Request{}, fmt.Errorf("%s: %w", op, err)
@@ -155,19 +165,32 @@ func parseResource(op string, args []string, runtime *launcher.Docker) (control.
 	if flags.NArg() > 0 {
 		return control.Request{}, fmt.Errorf("%s: unexpected arguments %q", op, flags.Args())
 	}
-	var runtimeConfigured bool
+	var runtimeConfigured, appConfigured bool
 	flags.Visit(func(f *flag.Flag) {
 		if f.Name == "runtime-image" || f.Name == "docker-socket" {
 			runtimeConfigured = true
 		}
+		if strings.HasPrefix(f.Name, "github-") {
+			appConfigured = true
+		}
 	})
 	if runtimeConfigured {
-		if runtime.Image == "" || runtime.Socket == "" {
+		if options.runtime.Image == "" || options.runtime.Socket == "" {
 			return control.Request{}, errors.New("serve requires --runtime-image and --docker-socket together")
 		}
-		if err := runtime.Validate(); err != nil {
+		if err := options.runtime.Validate(); err != nil {
 			return control.Request{}, err
 		}
+	}
+	if appConfigured {
+		app := github.AppConfig{AppID: positiveDecimal(appID), InstallationID: positiveDecimal(installationID), RepositoryID: positiveDecimal(repositoryID)}
+		if app.AppID == 0 || app.InstallationID == 0 || app.RepositoryID == 0 {
+			return control.Request{}, errors.New("serve requires positive decimal --github-app-id, --github-installation-id and --github-repository-id together")
+		}
+		if !runtimeConfigured {
+			return control.Request{}, errors.New("live GitHub App mode requires --runtime-image and --docker-socket")
+		}
+		options.app = &app
 	}
 	prNumber, err := strconv.Atoi(pr)
 	if err != nil || !validOperand(request.Repo) || prNumber <= 0 {
@@ -182,6 +205,17 @@ func parseResource(op string, args []string, runtime *launcher.Docker) (control.
 		request.Cap = capNumber
 	}
 	return request, nil
+}
+
+func positiveDecimal(value string) int64 {
+	if strings.ContainsFunc(value, func(r rune) bool { return r < '0' || r > '9' }) {
+		return 0
+	}
+	number, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return number
 }
 
 func parseDecision(op string, args []string) (control.Request, error) {

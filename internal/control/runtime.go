@@ -43,7 +43,7 @@ type runtimeJob struct {
 	broker  *broker.Broker
 }
 
-// EnableRuntime enables the offline workload for this service's lifetime.
+// EnableRuntime enables the workload for this service's lifetime.
 func (s *Service) EnableRuntime(ctx context.Context, runner Runner) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -90,9 +90,7 @@ func (s *Service) startRun(req Request) (Response, error) {
 			s.blocked = true
 		}
 	}()
-	adapter := &offlineGitHub{resource: approved.Resource}
-	b := broker.New(store, adapter, func() plan.Policy { return s.policy }, s.now)
-	receipt, err := b.Receipt()
+	receipt, err := store.Receipt(s.now)
 	if err != nil {
 		s.blocked = true
 		return Response{}, errGrant
@@ -105,6 +103,12 @@ func (s *Service) startRun(req Request) (Response, error) {
 		return Response{}, errGrant
 	}
 	ctx, cancel := context.WithTimeout(s.runCtx, min(maxRuntime, remaining))
+	adapter, err := s.jobAdapter(ctx, approved)
+	if err != nil {
+		cancel()
+		return Response{}, errRuntime
+	}
+	b := broker.New(store, adapter, func() plan.Policy { return s.policy }, s.now)
 	coordinator, err := b.StartRun(ctx, s.policy.Human)
 	if err != nil {
 		cancel()
@@ -117,6 +121,14 @@ func (s *Service) startRun(req Request) (Response, error) {
 	s.runs[version] = &RunStatus{State: "running", Roles: []string{}}
 	go s.runJob(job, approved, coordinator)
 	return Response{Receipt: &receipt, Run: s.runStatus(version, true)}, nil
+}
+
+func (s *Service) jobAdapter(ctx context.Context, approved plan.Plan) (github.Adapter, error) {
+	if s.app == nil {
+		return &offlineGitHub{resource: approved.Resource}, nil
+	}
+	checks := slices.ContainsFunc(approved.Actions, func(action plan.Action) bool { return action.Name == plan.ChecksList })
+	return s.newApp(ctx, *s.app, approved.Resource, checks)
 }
 
 func (s *Service) runStatus(version int, used bool) *RunStatus {

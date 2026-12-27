@@ -1,6 +1,6 @@
 # Agent Security
 
-Agent Security reviews and limits an agent's access to a GitHub pull request. The demo uses fake GitHub data and the human controls run offline. No credentials are required.
+Agent Security reviews and limits an agent's access to a GitHub pull request. The demo and Docker probe use fake GitHub data and run offline without credentials. A separate, opt-in macOS pilot mode can read one configured GitHub repository through a dedicated GitHub App. It requires the setup and isolation review below.
 
 ## Run the demo
 
@@ -124,3 +124,50 @@ The launcher starts one container per role with `--network none`, a read-only ro
 The scripted client speaks MCP 2025-11-25 over an abstract Unix socket inside its container's network namespace. The relay accepts a single peer and checks its process ID, UID, and GID before forwarding newline-delimited JSON-RPC over launcher-attached stdio. The broker derives the caller's role and grant from that attached session.
 
 Each script discovers its scoped actions and reads a summary of its approved plan. The coordinator delegates to the approved children, and each reader calls its one scoped GitHub read against the broker's offline fixture data. The script stops on a non-success decision. An explicit plan proposal from a coordinator client ends the current run and opens a human review. A `needs_approval` receipt shows the proposed permission diff, version, digest, and the same approve and reject commands as the human plan preview.
+
+## Opt-in macOS GitHub pilot
+
+This path is for a dedicated pilot host and a dedicated macOS user. Before any live run, complete the review checklist below. The scripted workers still run offline. Only the host broker contacts GitHub. This pilot covers mediated calls and does not establish protection against host compromise, container escape, or unmanaged workflow traffic.
+
+Review each item on the dedicated pilot host before enabling live access.
+
+- Verify each worker reaches MCP only through its launcher-attached stream. Confirm direct GitHub access and arbitrary egress fail.
+- Inspect worker environment and mounts for credentials, control sockets, and Docker access. Confirm a sibling worker cannot reuse another identity or invoke human approvals through MCP.
+- Exercise the human interface and each permitted worker role. Confirm cross-repository and cross-PR requests, coordinator reads, merge actions, altered plans, replayed approvals, expired sessions, and revoked grants are denied. Verify checks stay pinned to the head SHA from the first verified PR read if the PR head changes.
+- Race concurrent reads, pages, retries, and revocation against the shared request cap. Reconcile outbound data requests with the receipt. Restart around an interrupted request and confirm uncertain attempts stay charged.
+- Confirm redirects, unexpected pages, upstream failures, and partial check data produce denial or `unknown` as appropriate. Check CLI output, agent responses, stored records, and logs for raw payloads or recognizable secrets.
+
+Create a dedicated GitHub App and install it in exactly one selected repository. Grant only read access to **Pull requests** and **Checks**. Record its App ID, the installation ID, and the selected repository's numeric ID. Do not use a personal access token or a shared app credential.
+
+On the dedicated macOS account, use **Keychain Access** to add a **Generic Password** item to the default Keychain with name and service `agent-security.github-app`. Set Account to the decimal GitHub App ID and Password to the complete RSA private key PEM, including its `BEGIN` and `END` lines and line breaks. In the item's Access Control settings, allow only the trusted `agent-security` host executable. Do not choose an allow-all setting. Configure access without prompting. Do not put the key in command arguments, environment variables, repository files, or Docker configuration. Keep the executable and its parent directories writable only by the trusted pilot account.
+
+Rebuild the host CLI from the reviewed, trusted checkout with cgo on macOS and a C compiler available before trusting or allowing it to access Keychain. Then build the worker image using the Docker steps above. Use a new, private state directory dedicated to this exact App installation and repository. It binds to the three IDs supplied at startup and must not be reused with offline mode or another GitHub configuration.
+
+```sh
+go build -o ./bin/agent-security ./cmd/agent-security
+```
+
+Start the broker with all three positive numeric IDs, your dedicated state path, and the worker image and Docker socket settings from the preceding section. Replace the example numbers with the IDs you recorded. Keep this process running under the dedicated pilot account.
+
+```sh
+./bin/agent-security --state "$HOME/.agent-security-pilot-widget" serve \
+  --repo acme/widget --pr 42 \
+  --github-app-id 123456 --github-installation-id 98765432 --github-repository-id 123456789 \
+  --runtime-image "$runtime_image" --docker-socket "$docker_socket"
+```
+
+In a second terminal, use the same state path. Preview the requested access and inspect the repository, pull request, roles, permission diff, deadline, request cap, and digest. Approve only the exact preview. Reject it otherwise. Use a fresh preview and approval for each run.
+
+```sh
+state="$HOME/.agent-security-pilot-widget"
+./bin/agent-security --state "$state" plan preview --repo acme/widget --pr 42 --duration 5m --cap 4 --checks
+# Run the exact approve command printed by the preview, using its version and digest.
+./bin/agent-security --state "$state" plan approve 1 --digest '<preview-sha256-digest>'
+./bin/agent-security --state "$state" grant run grant-1
+./bin/agent-security --state "$state" receipt show grant-1
+./bin/agent-security --state "$state" grant revoke grant-1
+```
+
+`grant run` starts the scripted probe asynchronously. Keychain lookup is lazy and happens on the first authorized GitHub read, so a Keychain problem appears as a generic upstream failure during the run, not as a startup error. GitHub's installation-token authentication POST is separate from metered data attempts. Data reads, pages, and retries count against the approved cap. Check the receipt until it reaches a terminal status. A failed or uncertain data attempt remains charged. Use a new approval for another run and revoke the grant when finished. The adapter is limited to the configured repository and approved PR/check reads. Check results can remain `unknown` when data is missing, partial, or ambiguous.
+
+If the run reports a generic upstream failure, check the Keychain item name, service, decimal App ID account, full PEM contents, and executable access setting. If startup rejects an ID or state binding, check that all three IDs are positive and that this fresh state path has not been used for another configuration. If Docker cannot launch workers, confirm the socket path, architecture, and locally built image ID. Any Keychain, installation, repository, policy, or durable-state validation failure must stop dispatch. Do not work around it by putting the key in an environment variable or file.

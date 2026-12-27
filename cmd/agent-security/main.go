@@ -20,6 +20,7 @@ const usage = `Usage: agent-security demo
        agent-security demo --db PATH
        agent-security [--state DIR] serve --repo OWNER/REPO --pr NUMBER
          [--runtime-image sha256:IMAGE_ID --docker-socket /PATH]
+         [--github-app-id ID --github-installation-id ID --github-repository-id ID]
        agent-security [--state DIR] plan preview --repo OWNER/REPO --pr NUMBER --duration DURATION --cap COUNT [--checks]
        agent-security [--state DIR] plan approve VERSION --digest SHA256
        agent-security [--state DIR] plan reject VERSION --digest SHA256
@@ -28,6 +29,7 @@ const usage = `Usage: agent-security demo
        agent-security [--state DIR] receipt show GRANT_ID
 
 Human commands use ~/.agent-security by default.
+Live GitHub App mode requires all three GitHub IDs and the Docker runtime options.
 `
 
 func main() {

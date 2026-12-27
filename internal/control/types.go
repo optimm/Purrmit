@@ -1,9 +1,10 @@
-// Package control implements the offline, authenticated human control service.
+// Package control implements the authenticated human control service.
 package control
 
 import (
 	"time"
 
+	"agent-security/internal/github"
 	"agent-security/internal/ledger"
 	"agent-security/internal/plan"
 )
@@ -30,10 +31,11 @@ type Request struct {
 }
 
 type Response struct {
-	Preview  *plan.Preview   `json:"preview,omitempty"`
-	Receipt  *ledger.Receipt `json:"receipt,omitempty"`
-	Rejected int             `json:"rejected,omitempty"`
-	Run      *RunStatus      `json:"run,omitempty"`
+	Preview   *plan.Preview     `json:"preview,omitempty"`
+	Receipt   *ledger.Receipt   `json:"receipt,omitempty"`
+	Rejected  int               `json:"rejected,omitempty"`
+	Run       *RunStatus        `json:"run,omitempty"`
+	GitHubApp *github.AppConfig `json:"github_app,omitempty"`
 }
 
 type RunStatus struct {

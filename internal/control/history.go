@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"agent-security/internal/github"
 	"agent-security/internal/plan"
 )
 
@@ -26,6 +27,7 @@ type controlState struct {
 	HighWater int
 	Approved  plan.VersionRef
 	Issuing   plan.VersionRef
+	GitHubApp *github.AppConfig `json:",omitempty"`
 }
 
 type stateRecord struct {
@@ -42,7 +44,7 @@ func (s *Service) restore() error {
 	saved, err := readState(filepath.Join(s.dir, stateFile))
 	newState := errors.Is(err, os.ErrNotExist)
 	if newState {
-		saved = controlState{Schema: 1, Human: s.policy.Human, Resource: s.policy.Resource}
+		saved = controlState{Schema: 1, Human: s.policy.Human, Resource: s.policy.Resource, GitHubApp: s.app}
 	} else if err != nil {
 		return err
 	}
@@ -50,6 +52,9 @@ func (s *Service) restore() error {
 		saved.HighWater < 0 || !validRef(saved.Approved, saved.HighWater) || !validRef(saved.Issuing, saved.HighWater) ||
 		(saved.Issuing.Version != 0 && saved.Issuing.Version <= saved.Approved.Version) {
 		return errHistory
+	}
+	if (saved.GitHubApp == nil) != (s.app == nil) || (s.app != nil && *saved.GitHubApp != *s.app) {
+		return errHistoryMode
 	}
 	versions, err := s.ledgerVersions()
 	if err != nil {

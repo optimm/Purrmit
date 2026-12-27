@@ -21,6 +21,7 @@ var (
 	errProposal       = errors.New("proposal is unknown, stale, expired, or already decided")
 	errGrant          = errors.New("grant is unavailable")
 	errHistory        = errors.New("control grant history is unavailable")
+	errHistoryMode    = errors.New("control state belongs to a different GitHub mode or App configuration. Use a separate --state directory")
 	errControl        = errors.New("control operation failed")
 	errRuntime        = errors.New("runtime is unavailable")
 	errRuntimeBusy    = errors.New("a runtime job is already running")
@@ -56,6 +57,8 @@ type Service struct {
 	state   controlState
 	grants  map[int]grantRecord
 	blocked bool
+	app     *github.AppConfig
+	newApp  func(context.Context, github.AppConfig, plan.Resource, bool) (github.Adapter, error)
 
 	runner Runner
 	runCtx context.Context
@@ -66,6 +69,19 @@ type Service struct {
 // New opens the control service in a private directory already locked by the
 // trusted transport. human must be the transport-verified local UID identity.
 func New(dir, human string, resource plan.Resource, now func() time.Time) (*Service, error) {
+	return newService(dir, human, resource, now, nil)
+}
+
+// NewWithGitHubApp binds this state directory to a host GitHub App configuration.
+// It does not access credentials or connect to GitHub.
+func NewWithGitHubApp(dir, human string, resource plan.Resource, now func() time.Time, app github.AppConfig) (*Service, error) {
+	if app.AppID <= 0 || app.InstallationID <= 0 || app.RepositoryID <= 0 {
+		return nil, errors.New("invalid GitHub App configuration")
+	}
+	return newService(dir, human, resource, now, &app)
+}
+
+func newService(dir, human string, resource plan.Resource, now func() time.Time, app *github.AppConfig) (*Service, error) {
 	if err := sqlite.CheckAvailable(); err != nil {
 		return nil, err
 	}
@@ -81,19 +97,28 @@ func New(dir, human string, resource plan.Resource, now func() time.Time) (*Serv
 	if err := plan.Validate(requestedPlan(policy, maxDuration, maxCap, true, time.Unix(0, 0)), policy); err != nil {
 		return nil, errors.New("invalid control service resource")
 	}
-	s := &Service{dir: dir, policy: policy, now: now}
+	s := &Service{dir: dir, policy: policy, now: now, app: app, newApp: github.NewApp}
 	if err := s.restore(); err != nil {
+		if err == errHistoryMode {
+			return nil, err
+		}
 		return nil, errHistory
 	}
 	return s, nil
 }
 
-func (s *Service) Handle(req Request) (Response, error) {
+func (s *Service) Handle(req Request) (response Response, err error) {
 	if !req.valid() {
 		return Response{}, errInvalidRequest
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer func() {
+		if err == nil && s.app != nil {
+			app := *s.app
+			response.GitHubApp = &app
+		}
+	}()
 	switch req.Op {
 	case OpPreview:
 		return s.preview(req)

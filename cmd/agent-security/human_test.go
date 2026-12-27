@@ -96,6 +96,7 @@ func TestRunRejectsInvalidHumanOptions(t *testing.T) {
 		{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image=", "--docker-socket="},
 		{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image", "agent-security:latest", "--docker-socket", "/tmp/docker.sock"},
 		{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image", imageID, "--docker-socket", "docker.sock"},
+		{"serve", "--repo", "acme/widget", "--pr", "42", "--github-app-id", "1", "--github-installation-id", "2", "--github-repository-id", "3"},
 		{"plan"},
 		{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "five", "--cap", "4"},
 		{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "5m"},
@@ -117,6 +118,23 @@ func TestRunRejectsInvalidHumanOptions(t *testing.T) {
 				t.Fatalf("run(%q) error = %v and output = %q", args, err, out.String())
 			}
 		})
+	}
+}
+
+func TestServeRejectsInvalidGitHubAppIDs(t *testing.T) {
+	base := []string{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image", "sha256:" + strings.Repeat("ab", 32), "--docker-socket", "/tmp/docker.sock"}
+	for _, args := range [][]string{
+		{"--github-app-id=1"},
+		{"--github-app-id=1", "--github-installation-id=2", "--github-repository-id="},
+		{"--github-app-id=0", "--github-installation-id=2", "--github-repository-id=3"},
+		{"--github-app-id=1", "--github-installation-id=-2", "--github-repository-id=3"},
+		{"--github-app-id=1", "--github-installation-id=2", "--github-repository-id=+3"},
+		{"--github-app-id=1", "--github-installation-id=2", "--github-repository-id=0x3"},
+		{"--github-app-id=1", "--github-installation-id=2", "--github-repository-id=9223372036854775808"},
+	} {
+		if _, err := parseHuman(append(base, args...)); err == nil {
+			t.Errorf("serve accepted invalid GitHub App options %q", args)
+		}
 	}
 }
 
