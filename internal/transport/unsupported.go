@@ -15,6 +15,10 @@ func Serve(context.Context, string, func(string) (func(control.Request) (control
 	return errUnsupported
 }
 
+func ServeWithShutdown(context.Context, string, func(string) (func(control.Request) (control.Response, error), error), func()) error {
+	return errUnsupported
+}
+
 func Call(context.Context, string, control.Request) (control.Response, error) {
 	return control.Response{}, errUnsupported
 }

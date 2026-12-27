@@ -89,7 +89,7 @@ func readRequest(r io.Reader) (control.Request, error) {
 	case control.OpApprove, control.OpReject:
 		allowed["version"] = &req.Version
 		allowed["digest"] = &req.Digest
-	case control.OpRevoke, control.OpReceipt:
+	case control.OpRun, control.OpRevoke, control.OpReceipt:
 		allowed["grant_id"] = &req.GrantID
 	default:
 		return req, errInvalidMessage

@@ -71,4 +71,52 @@ agent-security receipt show grant-1
 
 The Unix socket and SQLite ledger live in `~/.agent-security` by default. Keep the state directory private and outside Git. The broker can create the directory with mode `0700` if its parent exists. For a different pull request, put `--state DIR` before the command in both terminals and use the same distinct directory for that pull request's `serve` and client commands. For example, `--state "$HOME/.agent-security-pr43"` selects a separate state directory for PR 43.
 
-The broker authenticates human commands through the host-only Unix socket and trusts processes running under the same OS account. Approval, receipts, and revocation are available through the local broker. The human CLI makes no GitHub requests and exposes no agent action interface yet.
+The broker authenticates human commands through the host-only Unix socket and trusts processes running under the same OS account. Approval, receipts, and revocation are available through the local broker. The human CLI makes no GitHub requests.
+
+## Run the Docker isolation probe
+
+Use a local Linux Docker engine, including Docker Desktop's Linux engine on macOS. Build the host CLI as above. This caches the Go dependencies for the offline worker build. Set `docker_socket` to that engine's absolute Unix socket path and set `worker_arch` to `arm64` or `amd64` to match the engine.
+
+On macOS with OrbStack, set `docker_socket` to `$HOME/.orbstack/run/docker.sock`. If `docker` is missing from `PATH`, run `export PATH="/Applications/OrbStack.app/Contents/MacOS/xbin:$PATH"` in the terminal that builds the image and starts the broker.
+
+```sh
+docker_socket=/var/run/docker.sock
+worker_arch=arm64
+runtime_image=$(
+  set -eu
+  worker_tag=agent-security-worker:offline
+  worker_context=$(mktemp -d)
+  trap 'rm -rf "$worker_context"' EXIT
+  CGO_ENABLED=0 GOOS=linux GOARCH="$worker_arch" GOMAXPROCS=2 GOPROXY=off GOTOOLCHAIN=local \
+    go build -trimpath -buildvcs=false -o "$worker_context/agent-security" ./cmd/agent-security
+  cp packaging/worker.Dockerfile "$worker_context/Dockerfile"
+  docker --host "unix://$docker_socket" build --network none --pull=false \
+    --platform "linux/$worker_arch" --tag "$worker_tag" "$worker_context" >&2
+  docker --host "unix://$docker_socket" image inspect --format '{{.Id}}' "$worker_tag"
+)
+```
+
+The Dockerfile uses `scratch` and builds from only the worker binary. Use the image ID produced by this build from the trusted checkout. The broker accepts only a full local `sha256:` image ID and an explicit Docker socket path. It runs the image with pulls disabled.
+
+In the first terminal, start the runtime-enabled broker with a fresh state directory.
+
+```sh
+./bin/agent-security --state "$HOME/.agent-security-runtime" serve --repo acme/widget --pr 42 \
+  --runtime-image "$runtime_image" --docker-socket "$docker_socket"
+```
+
+In the second terminal, preview and approve the plan, then start the probe with the grant ID from approval. Run the exact approval command printed in your preview, or paste the digest into `read` below. With `--checks`, allow at least two requests for the scripted PR and checks calls. Without `--checks`, the PR reader uses one request.
+
+```sh
+export PATH="$PWD/bin:$PATH"
+state="$HOME/.agent-security-runtime"
+agent-security --state "$state" plan preview --repo acme/widget --pr 42 --duration 5m --cap 4 --checks
+read -r digest
+agent-security --state "$state" plan approve 1 --digest "$digest"
+agent-security --state "$state" grant run grant-1
+agent-security --state "$state" receipt show grant-1
+```
+
+`grant run` starts the probe asynchronously. Repeat `receipt show` while the runtime state is `running`. A `completed` run shows the verified roles and the audited calls to the fake GitHub adapter. A `failed` run shows a reason. A `used` status after restarting the broker means the durable record shows the grant already started a run. Each grant starts the probe once, including grants with failed runs. Use a new preview and approval for a repeat run. Revocation and expiration still apply to the grant.
+
+The launcher starts one container per role with `--network none`, a read-only root, no capabilities, no-new-privileges, and no host mounts. Before sending `READY`, each worker verifies its UID and GID, process restrictions, root filesystem, environment, Docker socket paths, loopback-only network, and lack of an external IPv4 route. The route check sends no packets. Workers exchange fixed messages over their attached streams and call only the offline fixture adapter through the broker. The probe uses no MCP endpoint, live GitHub adapter, or model provider.

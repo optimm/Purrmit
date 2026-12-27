@@ -45,7 +45,7 @@ func startServer(t *testing.T, dir string, factory func(string) (func(control.Re
 	finished := make(chan struct{})
 	var serveErr error
 	go func() {
-		serveErr = serve(ctx, dir, factory, readUID)
+		serveErr = serve(ctx, dir, factory, readUID, nil)
 		close(finished)
 	}()
 	stop := func() {
@@ -159,6 +159,57 @@ func TestLockPrecedesServiceInitialization(t *testing.T) {
 	}
 }
 
+func TestShutdownHoldsDirectoryLock(t *testing.T) {
+	dir := testState(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	shuttingDown := make(chan struct{})
+	release := make(chan struct{})
+	result := make(chan error, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		select {
+		case <-finished:
+		case <-time.After(2 * time.Second):
+			t.Error("broker did not finish shutdown")
+		}
+	})
+	go func() {
+		defer close(finished)
+		result <- ServeWithShutdown(ctx, dir, func(string) (func(control.Request) (control.Response, error), error) {
+			cancel()
+			return testHandle, nil
+		}, func() {
+			close(shuttingDown)
+			<-release
+		})
+	}()
+	select {
+	case <-shuttingDown:
+	case err := <-result:
+		t.Fatalf("broker exited before shutdown: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("broker did not start shutdown")
+	}
+	var initialized bool
+	err := Serve(context.Background(), dir, func(string) (func(control.Request) (control.Response, error), error) {
+		initialized = true
+		return nil, errors.New("unexpected service initialization")
+	})
+	if initialized || err == nil {
+		t.Fatalf("second broker acquired the directory during shutdown: %v", err)
+	}
+}
+
+func TestRunRequestAllowsOnlyGrantID(t *testing.T) {
+	want := control.Request{Op: control.OpRun, GrantID: "grant-1"}
+	req, err := readRequest(strings.NewReader(`{"op":"run","grant_id":"grant-1"}`))
+	if err != nil || req != want {
+		t.Fatalf("request = %+v, error = %v", req, err)
+	}
+}
+
 func rawCall(t *testing.T, dir, data string) string {
 	t.Helper()
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(dir, socketName), Net: "unix"})
@@ -195,6 +246,8 @@ func TestInvalidRequestsNeverReachHandler(t *testing.T) {
 		"spoofed human":   `{"op":"reject","version":7,"digest":"digest","human":"uid-0"}`,
 		"unknown field":   `{"op":"reject","version":7,"digest":"digest","extra":1}`,
 		"wrong operation": `{"op":"reject","version":7,"digest":"digest","cap":0}`,
+		"run with role":   `{"op":"run","grant_id":"grant-1","role":"pr-reader"}`,
+		"run without ID":  `{"op":"run"}`,
 		"duplicate key":   `{"op":"reject","version":7,"\u0076ersion":0,"digest":"digest"}`,
 		"wrong case":      `{"OP":"reject","version":7,"digest":"digest"}`,
 		"missing field":   `{"op":"reject","version":7}`,

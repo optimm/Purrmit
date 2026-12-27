@@ -1,4 +1,6 @@
 /bin/
+/agent-security
+control-state.json
 *.db
 *.db3
 *.sqlite

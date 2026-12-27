@@ -26,11 +26,24 @@ func printResponse(out io.Writer, stateArg string, request control.Request, resp
 		}
 		formatPreview(&output, *response.Preview)
 		formatDecisionCommands(&output, stateArg, *response.Preview)
-	case control.OpApprove, control.OpRevoke, control.OpReceipt:
+	case control.OpApprove, control.OpRun, control.OpRevoke, control.OpReceipt:
 		if response.Receipt == nil || response.Receipt.RootGrantID == "" {
 			return errors.New("broker did not return a grant receipt")
 		}
+		if request.Op == control.OpRun && response.Run == nil {
+			return errors.New("broker did not return a runtime status")
+		}
 		formatReceipt(&output, *response.Receipt)
+		if response.Run != nil {
+			fmt.Fprintf(&output, "\nRuntime %q", response.Run.State)
+			if response.Run.Reason != "" {
+				fmt.Fprintf(&output, " (%q)", response.Run.Reason)
+			}
+			fmt.Fprintln(&output)
+			for _, role := range response.Run.Roles {
+				fmt.Fprintf(&output, "  Verified role %q\n", role)
+			}
+		}
 	case control.OpReject:
 		if response.Rejected != request.Version {
 			return errors.New("broker did not confirm rejection of the requested version")
@@ -114,7 +127,12 @@ func formatReceipt(output *strings.Builder, receipt ledger.Receipt) {
 		if call.Replay {
 			fmt.Fprint(output, " | replay")
 		}
-		fmt.Fprintf(output, " | %d attempts | shared usage %d\n", len(call.Attempts), call.Used)
+		attemptCount := len(call.Attempts)
+		attemptLabel := "attempts"
+		if attemptCount == 1 {
+			attemptLabel = "attempt"
+		}
+		fmt.Fprintf(output, " | %d %s | shared usage %d\n", attemptCount, attemptLabel, call.Used)
 		for _, attempt := range call.Attempts {
 			fmt.Fprintf(output, "    Page %d | outcome %q", attempt.Page, attempt.Outcome)
 			if attempt.Reason != "" {

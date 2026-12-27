@@ -21,10 +21,15 @@ type peerUIDReader func(*net.UnixConn) (uint32, error)
 // Serve holds an exclusive lock on dir from before service initialization
 // until after the listener and any in-flight request have stopped.
 func Serve(ctx context.Context, dir string, factory func(human string) (func(control.Request) (control.Response, error), error)) error {
-	return serve(ctx, dir, factory, systemPeerUID)
+	return ServeWithShutdown(ctx, dir, factory, nil)
 }
 
-func serve(ctx context.Context, dir string, factory func(string) (func(control.Request) (control.Response, error), error), readUID peerUIDReader) (serveErr error) {
+// ServeWithShutdown calls shutdown before releasing the exclusive directory lock.
+func ServeWithShutdown(ctx context.Context, dir string, factory func(human string) (func(control.Request) (control.Response, error), error), shutdown func()) error {
+	return serve(ctx, dir, factory, systemPeerUID, shutdown)
+}
+
+func serve(ctx context.Context, dir string, factory func(string) (func(control.Request) (control.Response, error), error), readUID peerUIDReader, shutdown func()) (serveErr error) {
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -38,6 +43,9 @@ func serve(ctx context.Context, dir string, factory func(string) (func(control.R
 	defer unix.Close(state.fd)
 	if err := state.lock(); err != nil {
 		return err
+	}
+	if shutdown != nil {
+		defer shutdown()
 	}
 	if err := state.clearStaleSocket(ctx); err != nil {
 		return err

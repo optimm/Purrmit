@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-security/internal/control"
+	"agent-security/internal/launcher"
 	"agent-security/internal/ledger"
 	"agent-security/internal/plan"
 )
@@ -19,7 +20,14 @@ func TestParseHuman(t *testing.T) {
 		args    []string
 		state   string
 		request control.Request
+		runtime launcher.Docker
 	}{
+		{
+			name:    "serve with runtime",
+			args:    []string{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image", "sha256:" + digest, "--docker-socket", "/tmp/docker.sock"},
+			request: control.Request{Op: serveOp, Repo: "acme/widget", PR: 42},
+			runtime: launcher.Docker{Image: "sha256:" + digest, Socket: "/tmp/docker.sock"},
+		},
 		{
 			name:    "serve",
 			args:    []string{"--state", "/tmp/widget 42", "serve", "--repo", "acme/widget", "--pr", "042"},
@@ -47,6 +55,11 @@ func TestParseHuman(t *testing.T) {
 			request: control.Request{Op: control.OpReject, Version: 2, Digest: digest},
 		},
 		{
+			name:    "run",
+			args:    []string{"grant", "run", "grant-1"},
+			request: control.Request{Op: control.OpRun, GrantID: "grant-1"},
+		},
+		{
 			name:    "revoke",
 			args:    []string{"grant", "revoke", "grant-1"},
 			request: control.Request{Op: control.OpRevoke, GrantID: "grant-1"},
@@ -59,15 +72,16 @@ func TestParseHuman(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir, request, err := parseHuman(tt.args)
-			if err != nil || dir != tt.state || request != tt.request {
-				t.Fatalf("parseHuman(%q) = %q, %+v, %v; want %q, %+v", tt.args, dir, request, err, tt.state, tt.request)
+			command, err := parseHuman(tt.args)
+			if err != nil || command.state != tt.state || command.request != tt.request || command.runtime.Image != tt.runtime.Image || command.runtime.Socket != tt.runtime.Socket {
+				t.Fatalf("parseHuman(%q) = %+v, %v; want %+v", tt.args, command, err, humanCommand{state: tt.state, request: tt.request, runtime: tt.runtime})
 			}
 		})
 	}
 }
 
 func TestRunRejectsInvalidHumanOptions(t *testing.T) {
+	imageID := "sha256:" + strings.Repeat("ab", 32)
 	for _, args := range [][]string{
 		{"--state"},
 		{"--state", ""},
@@ -77,6 +91,11 @@ func TestRunRejectsInvalidHumanOptions(t *testing.T) {
 		{"serve", "--repo", "acme/widget"},
 		{"serve", "--repo", "acme/widget", "--pr", "0"},
 		{"serve", "--repo", "acme/widget", "--pr", "42", "--checks"},
+		{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image", imageID},
+		{"serve", "--repo", "acme/widget", "--pr", "42", "--docker-socket", "/tmp/docker.sock"},
+		{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image=", "--docker-socket="},
+		{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image", "agent-security:latest", "--docker-socket", "/tmp/docker.sock"},
+		{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image", imageID, "--docker-socket", "docker.sock"},
 		{"plan"},
 		{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "five", "--cap", "4"},
 		{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "5m"},
@@ -86,17 +105,41 @@ func TestRunRejectsInvalidHumanOptions(t *testing.T) {
 		{"plan", "approve", "1", "--digest", strings.Repeat("zz", 32)},
 		{"plan", "reject", "0", "--digest", strings.Repeat("ab", 32)},
 		{"grant", "revoke", ""},
+		{"grant", "run", "grant-1", "--role", "coordinator"},
 		{"receipt", "show", "--all"},
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			var out bytes.Buffer
-			if _, _, err := parseHuman(args); err == nil {
+			if _, err := parseHuman(args); err == nil {
 				t.Fatalf("parseHuman(%q) succeeded", args)
 			}
 			if err := run(args, &out); err == nil || out.Len() != 0 {
 				t.Fatalf("run(%q) error = %v and output = %q", args, err, out.String())
 			}
 		})
+	}
+}
+
+func TestPrintRunStatus(t *testing.T) {
+	response := control.Response{
+		Receipt: &ledger.Receipt{RootGrantID: "grant-1"},
+		Run: &control.RunStatus{
+			State:  "failed",
+			Roles:  []string{plan.Coordinator, plan.PRReader},
+			Reason: "worker unavailable",
+		},
+	}
+	for _, op := range []string{control.OpRun, control.OpReceipt, control.OpRevoke} {
+		var out bytes.Buffer
+		if err := printResponse(&out, "", control.Request{Op: op}, response); err != nil {
+			t.Fatal(err)
+		}
+		assertContains(t, out.String(), `Runtime "failed" ("worker unavailable")`, `Verified role "coordinator"`, `Verified role "pr-reader"`)
+	}
+	response.Run = nil
+	var out bytes.Buffer
+	if err := printResponse(&out, "", control.Request{Op: control.OpRun}, response); err == nil || out.Len() != 0 {
+		t.Fatalf("run without status error = %v, output = %q", err, out.String())
 	}
 }
 
@@ -146,6 +189,9 @@ func TestPrintReceipt(t *testing.T) {
 				{Page: 1, Outcome: "succeeded", ReservedAt: now, FinishedAt: now.Add(time.Second)},
 				{Page: 2, Outcome: "reserved", ReservedAt: now.Add(2 * time.Second)},
 			},
+		}, {
+			ActorID: plan.PRReader, GrantID: "grant-3/pr-reader", Action: plan.PRRead, Decision: "ok", Used: 1,
+			Attempts: []ledger.Attempt{{Page: 1, Outcome: "succeeded", ReservedAt: now, FinishedAt: now.Add(time.Second)}},
 		}},
 	}
 	for _, op := range []string{control.OpApprove, control.OpRevoke, control.OpReceipt} {
@@ -161,6 +207,7 @@ func TestPrintReceipt(t *testing.T) {
 				"Shared usage 2 of 4 upstream requests", `Actor "check-reader"`, `decision "denied" ("revoked") | result suppressed | 2 attempts`,
 				`Page 1 | outcome "succeeded" | reserved 2026-12-27T08:00:00Z | finished 2026-12-27T08:00:01Z`,
 				`Page 2 | outcome "reserved" | reserved 2026-12-27T08:00:02Z`+"\n",
+				`Actor "pr-reader" | grant "grant-3/pr-reader" | action "github.pr.read" | decision "ok" | 1 attempt | shared usage 1`,
 			)
 		})
 	}

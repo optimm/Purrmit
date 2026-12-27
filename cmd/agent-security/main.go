@@ -9,17 +9,21 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"agent-security/internal/demo"
 	"agent-security/internal/ledger/sqlite"
+	"agent-security/internal/worker"
 )
 
 const usage = `Usage: agent-security demo
        agent-security demo --db PATH
        agent-security [--state DIR] serve --repo OWNER/REPO --pr NUMBER
+         [--runtime-image sha256:IMAGE_ID --docker-socket /PATH]
        agent-security [--state DIR] plan preview --repo OWNER/REPO --pr NUMBER --duration DURATION --cap COUNT [--checks]
        agent-security [--state DIR] plan approve VERSION --digest SHA256
        agent-security [--state DIR] plan reject VERSION --digest SHA256
+       agent-security [--state DIR] grant run GRANT_ID
        agent-security [--state DIR] grant revoke GRANT_ID
        agent-security [--state DIR] receipt show GRANT_ID
 
@@ -50,6 +54,13 @@ func runContext(ctx context.Context, args []string, out io.Writer) error {
 		return runDemo(args[1:], out)
 	case "--state", "serve", "plan", "grant", "receipt":
 		return runHuman(ctx, args, out)
+	case "worker":
+		if len(args) != 2 {
+			return errors.New("expected worker ROLE")
+		}
+		watchdog := time.AfterFunc(35*time.Second, func() { os.Exit(1) })
+		defer watchdog.Stop()
+		return worker.Run(args[1], os.Stdin, out)
 	case "help", "-h", "--help":
 		if len(args) != 1 {
 			return fmt.Errorf("unexpected arguments %q", args)
