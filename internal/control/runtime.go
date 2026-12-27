@@ -9,6 +9,7 @@ import (
 
 	"agent-security/internal/broker"
 	"agent-security/internal/github"
+	"agent-security/internal/ledger"
 	"agent-security/internal/ledger/sqlite"
 	"agent-security/internal/mcp"
 	"agent-security/internal/plan"
@@ -43,6 +44,13 @@ type runtimeJob struct {
 	broker  *broker.Broker
 }
 
+type runtimeStart struct {
+	job      *runtimeJob
+	approved plan.Plan
+	session  broker.Session
+	receipt  ledger.Receipt
+}
+
 // EnableRuntime enables the workload for this service's lifetime.
 func (s *Service) EnableRuntime(ctx context.Context, runner Runner) error {
 	s.mu.Lock()
@@ -55,8 +63,8 @@ func (s *Service) EnableRuntime(ctx context.Context, runner Runner) error {
 	return nil
 }
 
-// Wait drains the runtime job. The service owner stops accepting new control
-// requests and cancels the context passed to EnableRuntime during shutdown.
+// Wait drains the current job. The service owner stops accepting new requests
+// and cancels the service contexts during shutdown.
 func (s *Service) Wait() {
 	s.mu.Lock()
 	job := s.job
@@ -67,14 +75,29 @@ func (s *Service) Wait() {
 }
 
 func (s *Service) startRun(req Request) (Response, error) {
-	if s.runner == nil || s.runCtx.Err() != nil {
+	if s.runner == nil {
 		return Response{}, errRuntime
 	}
+	start, err := s.startJob(s.runCtx, req)
+	if err != nil {
+		return Response{}, err
+	}
+	version := start.job.version
+	s.runs[version] = &RunStatus{State: "running", Roles: []string{}}
+	go s.runJob(start.job, start.approved, start.session)
+	return Response{Receipt: &start.receipt, Run: s.runStatus(version, true)}, nil
+}
+
+// startJob requires s.mu to be held until the caller has registered the job.
+func (s *Service) startJob(parent context.Context, req Request) (*runtimeStart, error) {
+	if parent == nil || parent.Err() != nil {
+		return nil, errRuntime
+	}
 	if s.blocked {
-		return Response{}, errHistory
+		return nil, errHistory
 	}
 	if s.job != nil {
-		return Response{}, errRuntimeBusy
+		return nil, errRuntimeBusy
 	}
 	version := grantVersion(req.GrantID)
 	store, approved, err := s.openVerifiedGrant(version)
@@ -82,7 +105,7 @@ func (s *Service) startRun(req Request) (Response, error) {
 		if err != errGrant {
 			s.blocked = true
 		}
-		return Response{}, errGrant
+		return nil, errGrant
 	}
 	keepOpen := false
 	defer func() {
@@ -90,37 +113,43 @@ func (s *Service) startRun(req Request) (Response, error) {
 			s.blocked = true
 		}
 	}()
+	humanOnly := req.Op == OpRead
+	if plan.IsHumanOnly(approved) != humanOnly {
+		return nil, errGrant
+	}
 	receipt, err := store.Receipt(s.now)
 	if err != nil {
 		s.blocked = true
-		return Response{}, errGrant
+		return nil, errGrant
 	}
 	if receipt.RuntimeUsed {
-		return Response{}, errRuntimeUsed
+		return nil, errRuntimeUsed
 	}
 	remaining := approved.Deadline.Sub(s.now())
 	if receipt.EndReason != "active" || remaining <= 0 {
-		return Response{}, errGrant
+		return nil, errGrant
 	}
-	ctx, cancel := context.WithTimeout(s.runCtx, min(maxRuntime, remaining))
+	ctx, cancel := context.WithTimeout(parent, min(maxRuntime, remaining))
 	adapter, err := s.jobAdapter(ctx, approved)
 	if err != nil {
 		cancel()
-		return Response{}, errRuntime
+		return nil, errRuntime
 	}
 	b := broker.New(store, adapter, func() plan.Policy { return s.policy }, s.now)
-	coordinator, err := b.StartRun(ctx, s.policy.Human)
+	start := b.StartRun
+	if humanOnly {
+		start = b.StartHuman
+	}
+	session, err := start(ctx, s.policy.Human)
 	if err != nil {
 		cancel()
-		return Response{}, errGrant
+		return nil, errGrant
 	}
 	receipt.RuntimeUsed = true
 	keepOpen = true
 	job := &runtimeJob{version: version, ctx: ctx, cancel: cancel, done: make(chan struct{}), store: store, broker: b}
 	s.job = job
-	s.runs[version] = &RunStatus{State: "running", Roles: []string{}}
-	go s.runJob(job, approved, coordinator)
-	return Response{Receipt: &receipt, Run: s.runStatus(version, true)}, nil
+	return &runtimeStart{job: job, approved: approved, session: session, receipt: receipt}, nil
 }
 
 func (s *Service) jobAdapter(ctx context.Context, approved plan.Plan) (github.Adapter, error) {

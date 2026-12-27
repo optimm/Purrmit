@@ -71,6 +71,10 @@ func validateRoot(root *ledger.Root) error {
 		Human: p.Creator, Resource: p.Resource, Roles: p.Roles, Actions: p.Actions,
 		MaxDuration: p.Duration, MaxCap: p.Cap,
 	}
+	humanOnly := plan.IsHumanOnly(p)
+	if humanOnly {
+		structuralPolicy.HumanPerform = p.Roles[0].Perform
+	}
 	roles := make(map[string]plan.Role, len(p.Roles))
 	for _, role := range p.Roles {
 		roles[role.ID] = role
@@ -83,6 +87,16 @@ func validateRoot(root *ledger.Root) error {
 	}
 	if err := plan.VerifyDigest(p, root.Version, root.Baseline, root.Digest); err != nil {
 		return errors.New("stored effective plan does not match its approval")
+	}
+	if humanOnly {
+		grant, ok := root.Grants[p.Creator]
+		if !ok || len(root.Grants) != 1 || grant.ID == "" || grant.ID == root.ID || grant.ParentID != root.ID {
+			return errors.New("missing or invalid direct human grant")
+		}
+		if !root.RuntimeUsed && (len(root.Claims) != 0 || root.Used != 0 || root.Pin != "") {
+			return errors.New("unstarted direct human grant has recorded activity")
+		}
+		return nil
 	}
 	coordinator, ok := root.Grants[plan.Coordinator]
 	if !ok || coordinator.ParentID != root.ID {
@@ -111,7 +125,8 @@ func validateCall(root *ledger.Root, call ledger.CallReceipt) error {
 		if call.GrantID != "" || len(call.Attempts) != 0 || active {
 			return errors.New("unbound ledger call has a grant or reservation")
 		}
-	} else if grant, ok := root.Grants[call.ActorID]; !ok || grant.ID != call.GrantID {
+	} else if grant, ok := root.Grants[call.ActorID]; !ok || grant.ID != call.GrantID ||
+		(plan.IsHumanOnly(root.Plan) && !root.RuntimeUsed) {
 		return errors.New("invalid ledger call actor binding")
 	}
 	switch call.Action {

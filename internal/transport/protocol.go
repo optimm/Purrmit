@@ -86,10 +86,11 @@ func readRequest(r io.Reader) (control.Request, error) {
 		allowed["duration"] = &req.Duration
 		allowed["cap"] = &req.Cap
 		allowed["checks"] = &req.Checks
+		allowed["human_only"] = &req.HumanOnly
 	case control.OpApprove, control.OpReject:
 		allowed["version"] = &req.Version
 		allowed["digest"] = &req.Digest
-	case control.OpRun, control.OpRevoke, control.OpReceipt:
+	case control.OpRun, control.OpRead, control.OpRevoke, control.OpReceipt:
 		allowed["grant_id"] = &req.GrantID
 	default:
 		return req, errInvalidMessage
@@ -101,7 +102,7 @@ func readRequest(r io.Reader) (control.Request, error) {
 		}
 	}
 	for name := range allowed {
-		if name != "checks" && fields[name] == nil {
+		if name != "checks" && name != "human_only" && fields[name] == nil {
 			return req, errInvalidMessage
 		}
 	}

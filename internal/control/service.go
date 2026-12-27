@@ -60,10 +60,11 @@ type Service struct {
 	app     *github.AppConfig
 	newApp  func(context.Context, github.AppConfig, plan.Resource, bool) (github.Adapter, error)
 
-	runner Runner
-	runCtx context.Context
-	job    *runtimeJob
-	runs   map[int]*RunStatus
+	runner  Runner
+	runCtx  context.Context
+	readCtx context.Context
+	job     *runtimeJob
+	runs    map[int]*RunStatus
 }
 
 // New opens the control service in a private directory already locked by the
@@ -94,7 +95,7 @@ func newService(dir, human string, resource plan.Resource, now func() time.Time,
 		now = time.Now
 	}
 	policy := readPolicy(human, resource)
-	if err := plan.Validate(requestedPlan(policy, maxDuration, maxCap, true, time.Unix(0, 0)), policy); err != nil {
+	if err := plan.Validate(requestedPlan(policy, maxDuration, maxCap, true, false, time.Unix(0, 0)), policy); err != nil {
 		return nil, errors.New("invalid control service resource")
 	}
 	s := &Service{dir: dir, policy: policy, now: now, app: app, newApp: github.NewApp}
@@ -111,14 +112,17 @@ func (s *Service) Handle(req Request) (response Response, err error) {
 	if !req.valid() {
 		return Response{}, errInvalidRequest
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	defer func() {
 		if err == nil && s.app != nil {
 			app := *s.app
 			response.GitHubApp = &app
 		}
 	}()
+	if req.Op == OpRead {
+		return s.read(req)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	switch req.Op {
 	case OpPreview:
 		return s.preview(req)
@@ -141,12 +145,12 @@ func (s *Service) Handle(req Request) (response Response, err error) {
 func (r Request) valid() bool {
 	switch r.Op {
 	case OpPreview:
-		return r == (Request{Op: r.Op, Repo: r.Repo, PR: r.PR, Duration: r.Duration, Cap: r.Cap, Checks: r.Checks}) &&
+		return r == (Request{Op: r.Op, Repo: r.Repo, PR: r.PR, Duration: r.Duration, Cap: r.Cap, Checks: r.Checks, HumanOnly: r.HumanOnly}) &&
 			r.Repo != "" && r.PR > 0 && r.Duration > 0 && r.Cap > 0
 	case OpApprove, OpReject:
 		return r == (Request{Op: r.Op, Version: r.Version, Digest: r.Digest}) &&
 			r.Version > 0 && validDigest(r.Digest)
-	case OpRun, OpRevoke, OpReceipt:
+	case OpRun, OpRead, OpRevoke, OpReceipt:
 		return r == (Request{Op: r.Op, GrantID: r.GrantID}) && grantVersion(r.GrantID) > 0
 	default:
 		return false
@@ -183,7 +187,7 @@ func (s *Service) preview(req Request) (Response, error) {
 		return Response{}, errHistory
 	}
 	now := s.now()
-	p, err := s.plans.Preview(requestedPlan(s.policy, req.Duration, req.Cap, req.Checks, now), s.policy, now)
+	p, err := s.plans.Preview(requestedPlan(s.policy, req.Duration, req.Cap, req.Checks, req.HumanOnly, now), s.policy, now)
 	if err != nil {
 		return Response{}, errPolicy
 	}

@@ -59,6 +59,51 @@ func resumeSQLite(t *testing.T, b *broker.Broker, role string) broker.Session {
 	return session
 }
 
+func TestSQLiteDirectHumanGrantSurvivesReopenAndCannotReplay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "human.db")
+	store, closeStore := openSQLite(t, path)
+	var requests int
+	adapter := adapterFunc(func(github.Request) (github.Response, error) {
+		requests++
+		return github.Response{Title: sqlitePrivateTitle, Head: head}, nil
+	})
+	s := newHumanScenario(t, store, 2, adapter)
+	human := s.currentPolicy().Human
+	if err := store.Transaction(func(state *ledger.State) {
+		root := state.Root
+		if grant := root.Grants[human]; len(root.Grants) != 1 || grant.ID == "" || grant.ParentID != root.ID {
+			t.Fatalf("invalid direct grant: %+v", root.Grants)
+		}
+		root.Grants[plan.Coordinator] = ledger.Grant{ID: "unexpected-grant", ParentID: root.ID}
+	}); err == nil {
+		t.Fatal("SQLite accepted an agent binding on a human-only root")
+	}
+	closeStore()
+
+	active, closeActive := openSQLite(t, path)
+	b := broker.New(active, adapter, s.currentPolicy, s.now)
+	session, err := b.StartHuman(t.Context(), human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertOutcome(t, b.Call(session, s.input(plan.PRRead, sqliteKeyPrefix+"human")), broker.OK, "allowed")
+	session.Close()
+	want := readReceipt(t, b)
+	closeActive()
+
+	reopened, _ := openSQLite(t, path)
+	b = broker.New(reopened, adapter, s.currentPolicy, s.now)
+	got, err := b.StartHuman(t.Context(), human)
+	assertSessionError(t, got, err, "resume_not_allowed")
+	got, err = b.Resume(human, human)
+	assertSessionError(t, got, err, "resume_not_allowed")
+	if r := readReceipt(t, b); !reflect.DeepEqual(r, want) || !r.RuntimeUsed || r.Used != 1 || requests != 1 {
+		t.Fatalf("unexpected direct human grant after reopen: %+v", r)
+	}
+	assertSQLiteReceiptRedacted(t, want)
+	assertSQLiteFilesRedacted(t, path)
+}
+
 func TestSQLiteRecoversAfterProcessExit(t *testing.T) {
 	const cap = 5
 	if path := os.Getenv(sqliteCrashPathEnv); path != "" {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-security/internal/broker"
 	"agent-security/internal/control"
 	"agent-security/internal/launcher"
 	"agent-security/internal/ledger"
@@ -45,6 +46,11 @@ func TestParseHuman(t *testing.T) {
 			request: control.Request{Op: control.OpPreview, Repo: "acme/widget", PR: 42, Duration: 5 * time.Minute, Cap: 4},
 		},
 		{
+			name:    "human-only preview",
+			args:    []string{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "5m", "--cap", "4", "--human-only"},
+			request: control.Request{Op: control.OpPreview, Repo: "acme/widget", PR: 42, Duration: 5 * time.Minute, Cap: 4, HumanOnly: true},
+		},
+		{
 			name:    "approve",
 			args:    []string{"plan", "approve", "1", "--digest", digest},
 			request: control.Request{Op: control.OpApprove, Version: 1, Digest: digest},
@@ -58,6 +64,11 @@ func TestParseHuman(t *testing.T) {
 			name:    "run",
 			args:    []string{"grant", "run", "grant-1"},
 			request: control.Request{Op: control.OpRun, GrantID: "grant-1"},
+		},
+		{
+			name:    "read",
+			args:    []string{"grant", "read", "grant-1"},
+			request: control.Request{Op: control.OpRead, GrantID: "grant-1"},
 		},
 		{
 			name:    "revoke",
@@ -91,6 +102,7 @@ func TestRunRejectsInvalidHumanOptions(t *testing.T) {
 		{"serve", "--repo", "acme/widget"},
 		{"serve", "--repo", "acme/widget", "--pr", "0"},
 		{"serve", "--repo", "acme/widget", "--pr", "42", "--checks"},
+		{"serve", "--repo", "acme/widget", "--pr", "42", "--human-only"},
 		{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image", imageID},
 		{"serve", "--repo", "acme/widget", "--pr", "42", "--docker-socket", "/tmp/docker.sock"},
 		{"serve", "--repo", "acme/widget", "--pr", "42", "--runtime-image=", "--docker-socket="},
@@ -107,6 +119,8 @@ func TestRunRejectsInvalidHumanOptions(t *testing.T) {
 		{"plan", "reject", "0", "--digest", strings.Repeat("ab", 32)},
 		{"grant", "revoke", ""},
 		{"grant", "run", "grant-1", "--role", "coordinator"},
+		{"grant", "read", "grant-1", "--checks"},
+		{"grant", "read"},
 		{"receipt", "show", "--all"},
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
@@ -264,8 +278,38 @@ func TestPrintReceipt(t *testing.T) {
 	}
 }
 
+func TestPrintRead(t *testing.T) {
+	title := "title\n\x1b[2J"
+	name, status := "check\nname", "queued\r"
+	draft := false
+	request := control.Request{Op: control.OpRead, GrantID: "grant-1"}
+	response := control.Response{
+		Receipt: &ledger.Receipt{RootGrantID: "grant-1"},
+		Read: &control.HumanRead{
+			PR:     &broker.PR{Title: &title, Draft: &draft},
+			Checks: []broker.Check{{Name: &name, Status: &status}},
+		},
+	}
+	var out bytes.Buffer
+	if err := printResponse(&out, "", request, response); err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, out.String(), "Grant grant-1", "Human-only read", `PR title "title\n\x1b[2J"`, "PR draft false", `name "check\nname" | status "queued\r"`)
+	for _, raw := range []string{title, name, status, "PR head"} {
+		if strings.Contains(out.String(), raw) {
+			t.Errorf("unexpected output for %q: %q", raw, out.String())
+		}
+	}
+	out.Reset()
+	response.Read = nil
+	if err := printResponse(&out, "", request, response); err == nil || strings.Contains(out.String(), "Human-only read") {
+		t.Fatalf("nil read error = %v, output = %q", err, out.String())
+	}
+	assertContains(t, out.String(), "Grant grant-1")
+}
+
 func TestPrintResponseErrors(t *testing.T) {
-	for _, op := range []string{control.OpPreview, control.OpApprove, control.OpRevoke, control.OpReceipt, control.OpReject, "invalid"} {
+	for _, op := range []string{control.OpPreview, control.OpApprove, control.OpRead, control.OpRevoke, control.OpReceipt, control.OpReject, "invalid"} {
 		var out bytes.Buffer
 		if err := printResponse(&out, "", control.Request{Op: op, Version: 3}, control.Response{}); err == nil || out.Len() != 0 {
 			t.Errorf("printResponse(%q) error = %v, output = %q", op, err, out.String())

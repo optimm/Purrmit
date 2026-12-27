@@ -46,7 +46,7 @@ In the first terminal, start the broker for one repository and pull request. Run
 ./bin/agent-security serve --repo acme/widget --pr 42
 ```
 
-In the second terminal, preview the requested access. The plan always includes a pull request reader. `--checks` adds a check reader. A plan can request up to 10 minutes and 6 shared upstream requests. The preview shows the permission diff, effective roles, allowed response fields, deadline, cap, and digest. The approval window starts at preview time.
+In the second terminal, preview the requested access. By default, the plan includes a pull request reader. `--checks` adds a check reader. A plan can request up to 10 minutes and 6 shared upstream requests. The preview shows the permission diff, effective roles, allowed response fields, deadline, cap, and digest. The approval window starts at preview time.
 
 ```sh
 export PATH="$PWD/bin:$PATH"
@@ -71,7 +71,22 @@ agent-security receipt show grant-1
 
 The Unix socket and SQLite ledger live in `~/.agent-security` by default. Keep the state directory private and outside Git. The broker can create the directory with mode `0700` if its parent exists. For a different pull request, put `--state DIR` before the command in both terminals and use the same distinct directory for that pull request's `serve` and client commands. For example, `--state "$HOME/.agent-security-pr43"` selects a separate state directory for PR 43.
 
-The broker authenticates human commands through the host-only Unix socket and trusts processes running under the same OS account. Approval, receipts, and revocation are available through the local broker. The human CLI makes no GitHub requests.
+The broker authenticates human commands through the host-only Unix socket and trusts processes running under the same OS account. The broker handles approval, reads, receipts, and revocation. In the default offline mode, reads use fake data.
+
+### Read with a human-only grant
+
+Add `--human-only` to approve direct reads for your OS account. The preview shows a single human role with pull request read access. Add `--checks` to also list checks for the head pinned by the pull request read. The same approval, deadline, and shared request cap apply.
+
+```sh
+agent-security plan preview --repo acme/widget --pr 42 --duration 5m --cap 4 --human-only --checks
+read -r digest
+# Use the version shown in the preview.
+agent-security plan approve 1 --digest "$digest"
+agent-security grant read grant-1
+agent-security receipt show grant-1
+```
+
+Use `grant read` for human-only grants and `grant run` for grants with worker roles. A read uses the broker's GitHub adapter and starts no worker. It waits for the result and prints the receipt and the plan's allowed fields. Reading with checks uses at least two upstream requests, and each additional page or retry counts against the approved cap. If the read fails, the command exits with an error and the receipt records the attempts. Each grant starts one read, even if the read fails. Use a fresh preview and approval to repeat it. You can revoke a grant from a separate terminal while its read is in progress.
 
 ## Run the Docker isolation and MCP probe
 
@@ -178,5 +193,7 @@ state="$HOME/.agent-security-pilot-widget"
 ```
 
 `grant run` starts the scripted probe asynchronously. Keychain lookup is lazy and happens on the first authorized GitHub read, so a Keychain problem appears as a generic upstream failure during the run, not as a startup error. GitHub's installation-token authentication POST is separate from metered data attempts. Data reads, pages, and retries count against the approved cap. Check the receipt until it reaches a terminal status. A failed or uncertain data attempt remains charged. Use a new approval for another run and revoke the grant when finished. The adapter is limited to the configured repository and approved PR/check reads. Check results can remain `unknown` when data is missing, partial, or ambiguous.
+
+To read through the same pilot broker from the host CLI, preview with `--human-only`, approve that version and digest, and use `grant read` with the same pilot state directory and the grant ID from approval. Startup still requires the runtime image and Docker socket settings. The broker applies the same Keychain, repository, and request-cap controls to this read.
 
 If the run reports a generic upstream failure, check the Keychain item name, service, decimal App ID account, full PEM contents, and executable access setting. If startup rejects an ID or state binding, check that all three IDs are positive and that this fresh state path has not been used for another configuration. If Docker cannot launch workers, confirm the socket path, architecture, and locally built image ID. Any Keychain, installation, repository, policy, or durable-state validation failure must stop dispatch. Do not work around it by putting the key in an environment variable or file.

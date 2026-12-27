@@ -27,6 +27,18 @@ func printResponse(out io.Writer, stateArg string, request control.Request, resp
 		}
 		formatPreview(&output, *response.Preview, response.GitHubApp)
 		formatDecisionCommands(&output, stateArg, *response.Preview)
+	case control.OpRead:
+		if response.Receipt == nil || response.Receipt.RootGrantID == "" || response.Receipt.RootGrantID != request.GrantID {
+			return errors.New("broker did not return the requested grant receipt")
+		}
+		formatReceipt(&output, *response.Receipt, response.GitHubApp)
+		if response.Read == nil || response.Read.PR == nil {
+			if _, err := io.WriteString(out, output.String()); err != nil {
+				return err
+			}
+			return errors.New("human read failed")
+		}
+		formatHumanRead(&output, *response.Read)
 	case control.OpApprove, control.OpRun, control.OpRevoke, control.OpReceipt:
 		if response.Receipt == nil || response.Receipt.RootGrantID == "" {
 			return errors.New("broker did not return a grant receipt")
@@ -91,6 +103,9 @@ func formatPreview(output *strings.Builder, preview plan.Preview, app *github.Ap
 	p := preview.Plan
 	fmt.Fprintf(output, "Plan version %d for %s PR #%d\n", preview.Version, p.Resource.Repo, p.Resource.PR)
 	fmt.Fprintln(output, upstreamDescription(app))
+	if plan.IsHumanOnly(p) {
+		fmt.Fprintln(output, "Human-only plan | use grant read after approval")
+	}
 	fmt.Fprintf(output, "Requested by %s\n", p.Creator)
 	fmt.Fprintf(output, "Deadline %s (%s from preview)\n", formatTime(p.Deadline), p.Duration)
 	fmt.Fprintf(output, "Shared request cap %d upstream requests\n", p.Cap)
@@ -115,6 +130,32 @@ func formatPreview(output *strings.Builder, preview plan.Preview, app *github.Ap
 	fmt.Fprintln(output, "\nAllowed response fields")
 	for _, action := range p.Actions {
 		fmt.Fprintf(output, "  %s (%s) | %s\n", action.Name, action.Version, scopeText(action.Fields))
+	}
+}
+
+func formatHumanRead(output *strings.Builder, result control.HumanRead) {
+	fmt.Fprintln(output, "\nHuman-only read")
+	if result.PR.Title != nil {
+		fmt.Fprintf(output, "  PR title %q\n", *result.PR.Title)
+	}
+	if result.PR.Draft != nil {
+		fmt.Fprintf(output, "  PR draft %t\n", *result.PR.Draft)
+	}
+	if result.PR.Head != nil {
+		fmt.Fprintf(output, "  PR head %q\n", *result.PR.Head)
+	}
+	if len(result.Checks) > 0 {
+		fmt.Fprintln(output, "\nChecks")
+	}
+	for i, check := range result.Checks {
+		fmt.Fprintf(output, "  Check %d", i+1)
+		if check.Name != nil {
+			fmt.Fprintf(output, " | name %q", *check.Name)
+		}
+		if check.Status != nil {
+			fmt.Fprintf(output, " | status %q", *check.Status)
+		}
+		fmt.Fprintln(output)
 	}
 }
 

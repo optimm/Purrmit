@@ -89,6 +89,61 @@ func TestValidateResolvesScopeWithinCurrentPolicy(t *testing.T) {
 	}
 }
 
+func TestDirectHumanPlanUsesPerformRights(t *testing.T) {
+	p, policy := testPlan(), testPolicy()
+	p.Roles = []Role{{ID: p.Creator, Perform: []string{PRRead, ChecksList}}}
+	policy.HumanDelegate, policy.Roles = nil, nil
+	if !IsHumanOnly(p) {
+		t.Fatal("direct human plan was not recognized")
+	}
+	preview, err := NewStore().Preview(p, policy, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"+ direct human role Sam", "+ Sam performs github.pr.read", "+ Sam performs github.checks.list"} {
+		if !slices.Contains(preview.Diff, line) {
+			t.Errorf("missing %q in %q", line, preview.Diff)
+		}
+	}
+	if preview.Digest == previewPlan(t, NewStore(), testPlan()).Digest {
+		t.Fatal("direct human and agent approvals have the same digest")
+	}
+	for _, tt := range []struct {
+		name   string
+		change func(*Plan, *Policy)
+	}{
+		{"delegate rights only", func(_ *Plan, policy *Policy) {
+			policy.HumanDelegate, policy.HumanPerform = policy.HumanPerform, nil
+		}},
+		{"other human", func(p *Plan, _ *Policy) { p.Roles[0].ID = "Chris" }},
+		{"parent role", func(p *Plan, _ *Policy) { p.Roles[0].Parent = Coordinator }},
+		{"human delegation", func(p *Plan, _ *Policy) { p.Roles[0].Delegate = []string{PRRead} }},
+		{"mixed roles", func(p *Plan, policy *Policy) {
+			policy.Roles, policy.HumanDelegate = testPolicy().Roles, []string{PRRead, ChecksList}
+			p.Roles = append(p.Roles, policy.Roles...)
+		}},
+		{"checks alone", func(p *Plan, _ *Policy) {
+			p.Roles[0].Perform, p.Actions = []string{ChecksList}, p.Actions[1:]
+		}},
+		{"unsupported action", func(p *Plan, policy *Policy) {
+			p.Roles[0].Perform[0], p.Actions[0].Name = "github.pr.merge", "github.pr.merge"
+			policy.Actions = append(policy.Actions, p.Actions[0])
+		}},
+		{"duplicate permission", func(p *Plan, _ *Policy) {
+			p.Roles[0].Perform = append(p.Roles[0].Perform, PRRead)
+		}},
+		{"projection outside policy", func(_ *Plan, policy *Policy) { policy.Actions[0].Fields = []string{"head"} }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			candidate, current := p.Clone(), testPolicy()
+			tt.change(&candidate, &current)
+			if err := Validate(candidate, current); err == nil {
+				t.Fatal("invalid direct human plan passed validation")
+			}
+		})
+	}
+}
+
 func TestValidateRejectsMalformedOrOverbroadScope(t *testing.T) {
 	tests := []struct {
 		name   string

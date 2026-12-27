@@ -53,6 +53,66 @@ func TestHumanControlRoundTrip(t *testing.T) {
 	assertContains(t, command("receipt", "show", "grant-1"), "Status revoked", "SHA-256 digest "+digest)
 }
 
+func TestHumanOnlyReadRoundTrip(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "asec-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	startTestBroker(t, dir, io.Discard)
+	command := func(args ...string) (string, error) {
+		t.Helper()
+		var out bytes.Buffer
+		err := run(append([]string{"--state", dir}, args...), &out)
+		return out.String(), err
+	}
+	must := func(args ...string) string {
+		t.Helper()
+		out, err := command(args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return out
+	}
+	approve := func(version, cap string, extra ...string) string {
+		t.Helper()
+		args := []string{"plan", "preview", "--repo", "acme/widget", "--pr", "42", "--duration", "5m", "--cap", cap}
+		preview := must(append(args, extra...)...)
+		_, digestLine, _ := strings.Cut(preview, "SHA-256 digest ")
+		digest, _, _ := strings.Cut(digestLine, "\n")
+		must("plan", "approve", version, "--digest", digest)
+		return preview
+	}
+
+	approve("1", "4")
+	if _, err := command("grant", "read", "grant-1"); err == nil {
+		t.Fatal("delegated grant allowed a direct human read")
+	}
+
+	preview := approve("2", "4", "--human-only", "--checks")
+	assertContains(t, preview, "Human-only plan | use grant read after approval")
+	if _, err := command("grant", "run", "grant-2"); err == nil {
+		t.Fatal("human-only grant allowed a worker run")
+	}
+	read := must("grant", "read", "grant-2")
+	assertContains(t, read, "Grant grant-2", "Shared usage 2 of 4 upstream requests", "Human-only read",
+		`PR title "Offline review"`, `name "offline" | status "completed"`)
+	if _, err := command("grant", "read", "grant-2"); err == nil {
+		t.Fatal("human-only grant allowed a second read")
+	}
+	receipt := must("receipt", "show", "grant-2")
+	if strings.Contains(receipt, "Offline review") || strings.Contains(receipt, `name "offline"`) {
+		t.Fatalf("receipt exposed projected data:\n%s", receipt)
+	}
+
+	approve("3", "1", "--human-only", "--checks")
+	failed, err := command("grant", "read", "grant-3")
+	if err == nil || strings.Contains(failed, "Offline review") {
+		t.Fatalf("failed read output = %q, error = %v", failed, err)
+	}
+	assertContains(t, failed, "Grant grant-3", "Shared usage 1 of 1 upstream requests")
+}
+
 func TestLiveGitHubAppHumanControlRoundTrip(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "asec-")
 	if err != nil {

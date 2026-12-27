@@ -71,7 +71,7 @@ type Claim struct {
 	Result *Result
 }
 
-// Result contains only projected data eligible for agent release.
+// Result contains only projected data eligible for release to the caller.
 type Result struct {
 	Decision string
 	Reason   string

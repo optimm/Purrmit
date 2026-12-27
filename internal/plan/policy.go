@@ -39,11 +39,30 @@ func Validate(p Plan, policy Policy) error {
 		return errors.New("plan request cap is outside the current policy")
 	}
 
+	if IsHumanOnly(p) {
+		perform := p.Roles[0].Perform
+		if !within(perform, policy.HumanPerform) {
+			return errors.New("plan actions exceed current human perform rights")
+		}
+		if slices.Contains(perform, ChecksList) && !slices.Contains(perform, PRRead) {
+			return errors.New("check listing requires a PR read to pin the head")
+		}
+		return validateActions(p.Actions, perform, policy.Actions)
+	}
 	delegated, err := validateRoles(p.Roles, policy)
 	if err != nil {
 		return err
 	}
 	return validateActions(p.Actions, delegated, policy.Actions)
+}
+
+// IsHumanOnly identifies the direct human role shape. Validate checks its scope.
+func IsHumanOnly(p Plan) bool {
+	if len(p.Roles) != 1 || !validHuman(p.Creator) {
+		return false
+	}
+	role := p.Roles[0]
+	return role.ID == p.Creator && role.Parent == "" && len(role.Delegate) == 0 && len(role.Perform) > 0
 }
 
 func validHuman(id string) bool {
@@ -133,7 +152,7 @@ func within(requested, allowed []string) bool {
 	return true
 }
 
-func validateActions(actions []Action, delegated []string, ceilings []Action) error {
+func validateActions(actions []Action, scope []string, ceilings []Action) error {
 	allowed := make(map[[2]string]Action, len(ceilings))
 	for _, ceiling := range ceilings {
 		key := [2]string{ceiling.Name, ceiling.Version}
@@ -142,13 +161,13 @@ func validateActions(actions []Action, delegated []string, ceilings []Action) er
 		}
 		allowed[key] = ceiling
 	}
-	if len(actions) != len(delegated) {
-		return errors.New("plan actions must match the delegated child scope")
+	if len(actions) != len(scope) {
+		return errors.New("plan actions must match the approved role scope")
 	}
 	seen := make(map[string]bool, len(actions))
 	for _, action := range actions {
-		if seen[action.Name] || !slices.Contains(delegated, action.Name) || action.Version != actionVersion {
-			return fmt.Errorf("duplicate, unsupported or undelegated action %q at version %q", action.Name, action.Version)
+		if seen[action.Name] || !slices.Contains(scope, action.Name) || action.Version != actionVersion {
+			return fmt.Errorf("duplicate, unsupported or out-of-scope action %q at version %q", action.Name, action.Version)
 		}
 		seen[action.Name] = true
 		ceiling, ok := allowed[[2]string{action.Name, action.Version}]

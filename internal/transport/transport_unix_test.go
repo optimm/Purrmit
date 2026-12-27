@@ -41,11 +41,16 @@ func testFactory(string) (func(control.Request) (control.Response, error), error
 
 func startServer(t *testing.T, dir string, factory func(string) (func(control.Request) (control.Response, error), error), readUID peerUIDReader) func() {
 	t.Helper()
+	return startServerWithShutdown(t, dir, factory, readUID, nil)
+}
+
+func startServerWithShutdown(t *testing.T, dir string, factory func(string) (func(control.Request) (control.Response, error), error), readUID peerUIDReader, shutdown func()) func() {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
 	var serveErr error
 	go func() {
-		serveErr = serve(ctx, dir, factory, readUID, nil)
+		serveErr = serve(ctx, dir, factory, readUID, shutdown)
 		close(finished)
 	}()
 	stop := func() {
@@ -210,6 +215,83 @@ func TestRunRequestAllowsOnlyGrantID(t *testing.T) {
 	}
 }
 
+func TestReadRequestAndHumanOnlyPreview(t *testing.T) {
+	want := control.Request{Op: control.OpRead, GrantID: "grant-1"}
+	req, err := readRequest(strings.NewReader(`{"op":"read","grant_id":"grant-1"}`))
+	if err != nil || req != want {
+		t.Fatalf("request = %+v, error = %v", req, err)
+	}
+	req, err = readRequest(strings.NewReader(`{"op":"preview","repo":"acme/widget","pr":42,"duration":10000,"cap":4,"human_only":true}`))
+	if err != nil || !req.HumanOnly {
+		t.Fatalf("request = %+v, error = %v", req, err)
+	}
+}
+
+func TestReadAllowsConcurrentRevokeAndDrainsOnShutdown(t *testing.T) {
+	dir := testState(t)
+	acceptedRead := make(chan struct{})
+	jobCtx, cancelJob := context.WithCancel(context.Background())
+	drainCtx, releaseRead := context.WithCancel(context.Background())
+	defer releaseRead()
+	factory := func(string) (func(control.Request) (control.Response, error), error) {
+		return func(req control.Request) (control.Response, error) {
+			switch req.Op {
+			case control.OpRead:
+				close(acceptedRead)
+				<-jobCtx.Done()
+				<-drainCtx.Done()
+				return control.Response{}, errors.New("read canceled by shutdown")
+			case control.OpRevoke:
+				return control.Response{Rejected: 7}, nil
+			default:
+				return control.Response{}, errors.New("unexpected operation")
+			}
+		}, nil
+	}
+	stop := startServerWithShutdown(t, dir, factory, systemPeerUID, cancelJob)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	readErr := make(chan error, 1)
+	go func() {
+		_, err := Call(ctx, dir, control.Request{Op: control.OpRead, GrantID: "grant-1"})
+		readErr <- err
+	}()
+	select {
+	case <-acceptedRead:
+	case <-ctx.Done():
+		t.Fatal("read did not reach handler")
+	}
+	resp, err := Call(ctx, dir, control.Request{Op: control.OpRevoke, GrantID: "grant-1"})
+	if err != nil || resp.Rejected != 7 {
+		t.Fatalf("concurrent revoke = %+v, error = %v", resp, err)
+	}
+	stopped := make(chan struct{})
+	go func() {
+		stop()
+		close(stopped)
+	}()
+	select {
+	case <-jobCtx.Done():
+	case <-ctx.Done():
+		t.Fatal("shutdown did not cancel the job before waiting")
+	}
+	if err := Serve(ctx, dir, func(string) (func(control.Request) (control.Response, error), error) {
+		t.Error("second broker acquired state before the request drained")
+		return testHandle, nil
+	}); err == nil {
+		t.Fatal("second broker started while the first broker was draining")
+	}
+	releaseRead()
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("broker did not stop after the read drained")
+	}
+	if err := <-readErr; err == nil {
+		t.Fatal("client received a successful reply during shutdown")
+	}
+}
+
 func rawCall(t *testing.T, dir, data string) string {
 	t.Helper()
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(dir, socketName), Net: "unix"})
@@ -248,6 +330,11 @@ func TestInvalidRequestsNeverReachHandler(t *testing.T) {
 		"wrong operation": `{"op":"reject","version":7,"digest":"digest","cap":0}`,
 		"run with role":   `{"op":"run","grant_id":"grant-1","role":"pr-reader"}`,
 		"run without ID":  `{"op":"run"}`,
+		"read with role":  `{"op":"read","grant_id":"grant-1","role":"pr-reader"}`,
+		"read with repo":  `{"op":"read","grant_id":"grant-1","repo":"acme/widget"}`,
+		"read without ID": `{"op":"read"}`,
+		"read with mode":  `{"op":"read","grant_id":"grant-1","human_only":false}`,
+		"invalid mode":    `{"op":"preview","repo":"acme/widget","pr":42,"duration":10000,"cap":4,"human_only":"true"}`,
 		"duplicate key":   `{"op":"reject","version":7,"\u0076ersion":0,"digest":"digest"}`,
 		"wrong case":      `{"OP":"reject","version":7,"digest":"digest"}`,
 		"missing field":   `{"op":"reject","version":7}`,
@@ -278,8 +365,10 @@ func TestPeerUIDMismatchOnBothEnds(t *testing.T) {
 				return testHandle(req)
 			}, nil
 		}, wrongUID)
-		if _, err := Call(context.Background(), dir, rejectRequest); err == nil {
-			t.Error("server accepted an unverified client")
+		for _, req := range []control.Request{rejectRequest, {Op: control.OpRead, GrantID: "grant-1"}} {
+			if _, err := Call(context.Background(), dir, req); err == nil {
+				t.Errorf("server accepted %q from an unverified client", req.Op)
+			}
 		}
 		if got := requests.Load(); got != 0 {
 			t.Errorf("handler called %d times with a mismatched client UID", got)

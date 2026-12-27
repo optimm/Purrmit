@@ -35,8 +35,8 @@ func New(store ledger.Store, adapter github.Adapter, currentPolicy func() plan.P
 	}
 }
 
-// Session is an opaque binding held by the trusted launcher on behalf of the
-// verified runtime. The caller's action inputs carry no identity or grant ID.
+// Session is an opaque binding established by the trusted launcher or human
+// control path. The caller's action inputs carry no identity or grant ID.
 type Session struct {
 	broker     *Broker
 	actorID    string
@@ -56,7 +56,8 @@ func (s Session) Close() {
 	}
 }
 
-// Issue consumes an approval and binds the coordinator's launcher session.
+// Issue consumes an approval and creates its grants. For an agent plan it
+// binds the coordinator's launcher session. A human plan starts via StartHuman.
 func (b *Broker) Issue(approval plan.Approval) (Session, error) {
 	b.sessionMu.Lock()
 	defer b.sessionMu.Unlock()
@@ -83,21 +84,30 @@ func (b *Broker) Issue(approval plan.Approval) (Session, error) {
 			return
 		}
 		id := fmt.Sprintf("grant-%d", version)
-		grant := ledger.Grant{ID: id + "-" + plan.Coordinator, ParentID: id}
+		actor := plan.Coordinator
+		humanOnly := plan.IsHumanOnly(p)
+		if humanOnly {
+			actor = p.Creator
+		}
+		grant := ledger.Grant{ID: id + "-" + actor, ParentID: id}
 		state.Root = &ledger.Root{
 			ID: id, Version: version, Digest: digest, Approver: approver,
 			ApprovedAt: approval.ApprovedAt(), Baseline: approval.Baseline(), Plan: p,
-			Grants: map[string]ledger.Grant{plan.Coordinator: grant},
+			Grants: map[string]ledger.Grant{actor: grant},
 			Claims: make(map[ledger.CallKey]ledger.Claim),
 		}
-		session = b.session(plan.Coordinator, grant.ID, nil)
+		if !humanOnly {
+			session = b.session(actor, grant.ID, nil)
+		}
 	}); storageErr != nil {
 		return Session{}, errLedgerUnavailable
 	}
 	if err != nil {
 		return Session{}, err
 	}
-	b.bound[session.actorID] = struct{}{}
+	if session.actorID != "" {
+		b.bound[session.actorID] = struct{}{}
+	}
 	return session, nil
 }
 
@@ -141,7 +151,7 @@ func (b *Broker) Delegate(coordinator Session, childRole string) (Session, error
 // Resume accepts the verified approver identity from the trusted control path
 // and binds a previously issued role to its launcher in this broker.
 func (b *Broker) Resume(human, role string) (Session, error) {
-	return b.resume(human, role, nil)
+	return b.resume(human, role, nil, false)
 }
 
 // StartRun binds the coordinator under the trusted approver and consumes the
@@ -150,10 +160,19 @@ func (b *Broker) StartRun(ctx context.Context, human string) (Session, error) {
 	if ctx == nil {
 		return Session{}, errors.New("resume_not_allowed")
 	}
-	return b.resume(human, plan.Coordinator, ctx)
+	return b.resume(human, plan.Coordinator, ctx, false)
 }
 
-func (b *Broker) resume(human, role string, runtimeCtx context.Context) (Session, error) {
+// StartHuman binds the verified creator to the direct grant and consumes its
+// single execution before any upstream request is dispatched.
+func (b *Broker) StartHuman(ctx context.Context, human string) (Session, error) {
+	if ctx == nil {
+		return Session{}, errors.New("resume_not_allowed")
+	}
+	return b.resume(human, human, ctx, true)
+}
+
+func (b *Broker) resume(human, role string, runtimeCtx context.Context, humanOnly bool) (Session, error) {
 	b.sessionMu.Lock()
 	defer b.sessionMu.Unlock()
 
@@ -161,7 +180,7 @@ func (b *Broker) resume(human, role string, runtimeCtx context.Context) (Session
 	var err error
 	if storageErr := b.ledger.Transaction(func(state *ledger.State) {
 		root := state.Root
-		if root == nil || human != root.Approver || human != root.Plan.Creator {
+		if root == nil || human != root.Approver || human != root.Plan.Creator || plan.IsHumanOnly(root.Plan) != humanOnly {
 			err = errors.New("resume_not_allowed")
 			return
 		}
@@ -240,6 +259,10 @@ func issuedGrant(root *ledger.Root, role string) (ledger.Grant, bool) {
 		return ledger.Grant{}, false
 	}
 	grant, bound := root.Grants[role]
+	if plan.IsHumanOnly(root.Plan) {
+		return grant, bound && role == root.Plan.Creator && len(root.Grants) == 1 &&
+			grant.ID != "" && grant.ID != root.ID && grant.ParentID == root.ID
+	}
 	coordinator, hasCoordinator := root.Grants[plan.Coordinator]
 	if !bound || grant.ID == "" || !hasCoordinator || coordinator.ID == "" || coordinator.ParentID != root.ID {
 		return ledger.Grant{}, false

@@ -21,10 +21,11 @@ const usage = `Usage: agent-security demo
        agent-security [--state DIR] serve --repo OWNER/REPO --pr NUMBER
          [--runtime-image sha256:IMAGE_ID --docker-socket /PATH]
          [--github-app-id ID --github-installation-id ID --github-repository-id ID]
-       agent-security [--state DIR] plan preview --repo OWNER/REPO --pr NUMBER --duration DURATION --cap COUNT [--checks]
+       agent-security [--state DIR] plan preview --repo OWNER/REPO --pr NUMBER --duration DURATION --cap COUNT [--checks] [--human-only]
        agent-security [--state DIR] plan approve VERSION --digest SHA256
        agent-security [--state DIR] plan reject VERSION --digest SHA256
        agent-security [--state DIR] grant run GRANT_ID
+       agent-security [--state DIR] grant read GRANT_ID
        agent-security [--state DIR] grant revoke GRANT_ID
        agent-security [--state DIR] receipt show GRANT_ID
 

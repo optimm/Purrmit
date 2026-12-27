@@ -8,23 +8,31 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 
 	"agent-security/internal/control"
 	"golang.org/x/sys/unix"
 )
 
-const connectionTimeout = 5 * time.Second
+const (
+	connectionTimeout = 5 * time.Second
+	// A read job can take up to 30 seconds before returning its receipt.
+	readReplyTimeout = 35 * time.Second
+	maxConnections   = 16
+)
 
 type peerUIDReader func(*net.UnixConn) (uint32, error)
 
 // Serve holds an exclusive lock on dir from before service initialization
 // until after the listener and any in-flight request have stopped.
+// The handler must support concurrent requests.
 func Serve(ctx context.Context, dir string, factory func(human string) (func(control.Request) (control.Response, error), error)) error {
 	return ServeWithShutdown(ctx, dir, factory, nil)
 }
 
-// ServeWithShutdown calls shutdown before releasing the exclusive directory lock.
+// ServeWithShutdown allows the service to cancel its jobs before waiting for
+// active handlers to return. It holds the directory lock throughout shutdown.
 func ServeWithShutdown(ctx context.Context, dir string, factory func(human string) (func(control.Request) (control.Response, error), error), shutdown func()) error {
 	return serve(ctx, dir, factory, systemPeerUID, shutdown)
 }
@@ -44,9 +52,15 @@ func serve(ctx context.Context, dir string, factory func(string) (func(control.R
 	if err := state.lock(); err != nil {
 		return err
 	}
-	if shutdown != nil {
-		defer shutdown()
-	}
+	ctx, cancel := context.WithCancel(ctx)
+	var connections sync.WaitGroup
+	defer func() {
+		cancel()
+		if shutdown != nil {
+			shutdown()
+		}
+		connections.Wait()
+	}()
 	if err := state.clearStaleSocket(ctx); err != nil {
 		return err
 	}
@@ -87,6 +101,7 @@ func serve(ctx context.Context, dir string, factory func(string) (func(control.R
 	}
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
 	defer stop()
+	slots := make(chan struct{}, maxConnections)
 	for {
 		conn, err := listener.AcceptUnix()
 		if err != nil {
@@ -95,7 +110,17 @@ func serve(ctx context.Context, dir string, factory func(string) (func(control.R
 			}
 			return fmt.Errorf("accept control connection: %w", err)
 		}
-		serveConnection(ctx, conn, state.stat.Uid, handle, readUID)
+		select {
+		case slots <- struct{}{}:
+			connections.Add(1)
+			go func() {
+				defer connections.Done()
+				defer func() { <-slots }()
+				serveConnection(ctx, conn, state.stat.Uid, handle, readUID)
+			}()
+		default:
+			conn.Close()
+		}
 	}
 }
 
@@ -109,6 +134,9 @@ func serveConnection(ctx context.Context, conn *net.UnixConn, uid uint32, handle
 	reply := wireReply{Error: errRequestFailed.Error()}
 	req, err := readRequest(conn)
 	if err == nil && ctx.Err() == nil {
+		if req.Op == control.OpRead && conn.SetWriteDeadline(time.Now().Add(readReplyTimeout)) != nil {
+			return
+		}
 		response, err := handle(req)
 		if err != nil {
 			reply.Error = control.PublicError(err)
@@ -129,7 +157,11 @@ func Call(ctx context.Context, dir string, req control.Request) (control.Respons
 }
 
 func call(ctx context.Context, dir string, req control.Request, readUID peerUIDReader) (resp control.Response, callErr error) {
-	ctx, cancel := context.WithTimeout(ctx, connectionTimeout)
+	replyTimeout := connectionTimeout
+	if req.Op == control.OpRead {
+		replyTimeout += readReplyTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, replyTimeout)
 	defer cancel()
 	defer func() {
 		if callErr != nil && ctx.Err() != nil {
@@ -156,7 +188,13 @@ func call(ctx context.Context, dir string, req control.Request, readUID peerUIDR
 		return resp, err
 	}
 	dial := net.Dialer{}
-	connected, err := dial.DialContext(ctx, "unix", state.socketPath())
+	connectCtx := ctx
+	if req.Op == control.OpRead {
+		var cancelConnect context.CancelFunc
+		connectCtx, cancelConnect = context.WithTimeout(ctx, connectionTimeout)
+		defer cancelConnect()
+	}
+	connected, err := dial.DialContext(connectCtx, "unix", state.socketPath())
 	if err != nil {
 		return resp, fmt.Errorf("connect to control socket: %w", err)
 	}
@@ -164,7 +202,7 @@ func call(ctx context.Context, dir string, req control.Request, readUID peerUIDR
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	deadline, _ := ctx.Deadline()
+	deadline, _ := connectCtx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
 		return resp, err
 	}
@@ -176,6 +214,11 @@ func call(ctx context.Context, dir string, req control.Request, readUID peerUIDR
 	}
 	if err := conn.CloseWrite(); err != nil {
 		return resp, err
+	}
+	if req.Op == control.OpRead {
+		if err := conn.SetReadDeadline(time.Now().Add(readReplyTimeout)); err != nil {
+			return resp, err
+		}
 	}
 	return readResponse(conn)
 }

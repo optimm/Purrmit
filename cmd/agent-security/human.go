@@ -49,8 +49,8 @@ func runHuman(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if request.Op == serveOp {
 		resource := plan.Resource{Repo: request.Repo, PR: request.PR}
-		runtimeCtx, cancelRuntime := context.WithCancel(ctx)
-		defer cancelRuntime()
+		serviceCtx, cancelService := context.WithCancel(ctx)
+		defer cancelService()
 		var service *control.Service
 		err := transport.ServeWithShutdown(ctx, dir, func(human string) (func(control.Request) (control.Response, error), error) {
 			var err error
@@ -62,8 +62,11 @@ func runHuman(ctx context.Context, args []string, out io.Writer) error {
 			if err != nil {
 				return nil, err
 			}
+			if err := service.EnableHumanReads(serviceCtx); err != nil {
+				return nil, err
+			}
 			if command.runtime.Image != "" {
-				if err := service.EnableRuntime(runtimeCtx, command.runtime); err != nil {
+				if err := service.EnableRuntime(serviceCtx, command.runtime); err != nil {
 					return nil, err
 				}
 			}
@@ -72,7 +75,7 @@ func runHuman(ctx context.Context, args []string, out io.Writer) error {
 			}
 			return service.Handle, nil
 		}, func() {
-			cancelRuntime()
+			cancelService()
 			if service != nil {
 				service.Wait()
 			}
@@ -125,11 +128,11 @@ func parseHumanCommand(command string, args []string, options *humanCommand) (co
 	case "grant":
 		if len(args) == 2 && validOperand(args[1]) {
 			switch args[0] {
-			case control.OpRun, control.OpRevoke:
+			case control.OpRun, control.OpRead, control.OpRevoke:
 				return control.Request{Op: args[0], GrantID: args[1]}, nil
 			}
 		}
-		return control.Request{}, errors.New("expected grant run GRANT_ID or grant revoke GRANT_ID")
+		return control.Request{}, errors.New("expected grant run GRANT_ID, grant read GRANT_ID or grant revoke GRANT_ID")
 	case "receipt":
 		if len(args) == 2 && args[0] == "show" && validOperand(args[1]) {
 			return control.Request{Op: control.OpReceipt, GrantID: args[1]}, nil
@@ -152,6 +155,7 @@ func parseResource(op string, args []string, options *humanCommand) (control.Req
 		flags.DurationVar(&request.Duration, "duration", 0, "approval window")
 		flags.StringVar(&cap, "cap", "", "shared upstream request cap")
 		flags.BoolVar(&request.Checks, "checks", false, "include permission to list checks")
+		flags.BoolVar(&request.HumanOnly, "human-only", false, "allow only the approving human to read")
 	} else {
 		flags.StringVar(&options.runtime.Image, "runtime-image", "", "local Docker image ID")
 		flags.StringVar(&options.runtime.Socket, "docker-socket", "", "absolute path to a Docker Unix socket")

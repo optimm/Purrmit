@@ -32,19 +32,27 @@ func readPolicy(human string, resource plan.Resource) plan.Policy {
 	}
 }
 
-func requestedPlan(policy plan.Policy, duration time.Duration, cap int, checks bool, now time.Time) plan.Plan {
+func requestedPlan(policy plan.Policy, duration time.Duration, cap int, checks, humanOnly bool, now time.Time) plan.Plan {
 	p := plan.Plan{
 		Schema: "v1", Service: "github", Creator: policy.Human, Resource: policy.Resource,
 		Duration: duration, Deadline: now.UTC().Add(duration), Cap: cap,
 	}
-	// Policy roles and actions are ordered with the optional check reader last.
+	// Policy actions are ordered with the optional checks read last.
+	p.Actions = policy.Actions[:1]
 	if checks {
-		p.Roles = policy.Roles
 		p.Actions = policy.Actions
+	}
+	if humanOnly {
+		role := plan.Role{ID: p.Creator}
+		for _, action := range p.Actions {
+			role.Perform = append(role.Perform, action.Name)
+		}
+		p.Roles = []plan.Role{role}
+	} else if checks {
+		p.Roles = policy.Roles
 	} else {
 		p.Roles = slices.Clone(policy.Roles[:2])
 		p.Roles[0].Delegate = []string{plan.PRRead}
-		p.Actions = policy.Actions[:1]
 	}
 	return p
 }

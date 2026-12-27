@@ -45,7 +45,11 @@ func permissionDiff(previous *Plan, current Plan) []string {
 func permissionEntries(p Plan) []string {
 	var entries []string
 	for _, role := range p.Roles {
-		entries = append(entries, "role "+role.ID)
+		if IsHumanOnly(p) {
+			entries = append(entries, "direct human role "+role.ID)
+		} else {
+			entries = append(entries, "role "+role.ID)
+		}
 		if role.Parent != "" {
 			entries = append(entries, fmt.Sprintf("delegation %s -> %s", role.Parent, role.ID))
 		}
