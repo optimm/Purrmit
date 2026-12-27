@@ -122,6 +122,7 @@ func TestDockerRunsRestrictedWorker(t *testing.T) {
 }
 
 func TestDockerRejectsUnsafeInspectionBeforeStart(t *testing.T) {
+	beforeStart := []string{"image inspect", "container create", "container inspect", "container rm"}
 	for _, tc := range []struct {
 		mode string
 		want []string
@@ -130,7 +131,11 @@ func TestDockerRejectsUnsafeInspectionBeforeStart(t *testing.T) {
 		{"image-volume", []string{"image inspect"}},
 		{"image-entrypoint", []string{"image inspect"}},
 		{"image-overflow", []string{"image inspect"}},
-		{"container-mount", []string{"image inspect", "container create", "container inspect", "container rm"}},
+		{"container-mount", beforeStart},
+		{"docker-socket-bind", beforeStart},
+		{"control-socket-mount", beforeStart},
+		{"container-env", beforeStart},
+		{"container-network", beforeStart},
 		{"malformed-create", []string{"image inspect", "container create", "container ls", "container rm"}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -463,8 +468,19 @@ func fakeContainerInspect(mode, launch, role string) {
 			"Healthcheck": map[string]any{"Test": []string{"NONE"}},
 		},
 	}
-	if mode == "container-mount" {
-		info["Mounts"] = []map[string]string{{"Type": "bind", "Source": "/host", "Destination": "/external"}}
+	switch mode {
+	case "container-mount":
+		info["Mounts"] = []map[string]string{{"Type": "bind", "Source": "/host/" + testSecret + ".pem", "Destination": "/app-key.pem"}}
+	case "docker-socket-bind":
+		info["HostConfig"].(map[string]any)["Binds"] = []string{"/var/run/docker.sock:/var/run/docker.sock:ro"}
+	case "control-socket-mount":
+		info["HostConfig"].(map[string]any)["Mounts"] = []map[string]any{
+			{"Type": "bind", "Source": "/host/ctl.sock", "Target": "/ctl.sock", "ReadOnly": true},
+		}
+	case "container-env":
+		info["Config"].(map[string]any)["Env"] = []string{workerPathEnv, "GITHUB_TOKEN=" + testSecret}
+	case "container-network":
+		info["NetworkSettings"] = map[string]any{"Networks": map[string]any{"none": struct{}{}, "bridge": struct{}{}}}
 	}
 	json.NewEncoder(os.Stdout).Encode(info)
 }

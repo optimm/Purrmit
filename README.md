@@ -98,6 +98,15 @@ runtime_image=$(
 
 The Dockerfile uses `scratch` and builds from only the worker binary. Use the image ID produced by this build from the trusted checkout. The broker accepts only a full local `sha256:` image ID and an explicit Docker socket path. It runs the image with pulls disabled.
 
+With `runtime_image` and `docker_socket` still set from the build, run the automated offline probe from the repository root.
+
+```sh
+AGENT_SECURITY_TEST_IMAGE="$runtime_image" AGENT_SECURITY_TEST_SOCKET="$docker_socket" \
+  GOMAXPROCS=2 GOPROXY=off go test -p 1 ./cmd/agent-security -run '^TestOfflineDockerPilot$' -count=1 -v
+```
+
+The test requires cgo on macOS or Linux and skips unless both variables are set. It creates and cleans up its own broker state, uses the offline fixture, and sets a synthetic host `GITHUB_TOKEN` for the isolation check. It verifies a successful three-role run, denial of the second read when the first uses the full shared cap, and denial of approval and run replays. It also checks CLI output and state files for the canary and fixture response data.
+
 In the first terminal, start the runtime-enabled broker with a fresh state directory.
 
 ```sh

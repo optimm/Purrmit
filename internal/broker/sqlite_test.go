@@ -25,13 +25,14 @@ import (
 )
 
 const (
-	sqliteCrashPathEnv = "AGENT_SECURITY_TEST_CRASH_SQLITE_DB"
-	sqliteCrashExit    = 73
-	sqliteKeyPrefix    = "raw-idempotency-key-sqlite-"
-	sqlitePrivateTitle = "private SQLite metadata title"
-	sqlitePrivateCheck = "private SQLite check name"
-	sqliteFakeSecret   = "github-installation-token-sqlite-test-sentinel"
-	sqliteDeniedRepo   = "private-sqlite-denied-repository/widget"
+	sqliteCrashPathEnv  = "AGENT_SECURITY_TEST_CRASH_SQLITE_DB"
+	sqliteCrashStageEnv = "AGENT_SECURITY_TEST_CRASH_SQLITE_STAGE"
+	sqliteCrashExit     = 73
+	sqliteKeyPrefix     = "raw-idempotency-key-sqlite-"
+	sqlitePrivateTitle  = "private SQLite metadata title"
+	sqlitePrivateCheck  = "private SQLite check name"
+	sqliteFakeSecret    = "github-installation-token-sqlite-test-sentinel"
+	sqliteDeniedRepo    = "private-sqlite-denied-repository/widget"
 )
 
 func openSQLite(t *testing.T, path string) (*sqlite.Store, func()) {
@@ -270,6 +271,177 @@ func TestSQLiteSharedCapAndRevocationDuringDispatch(t *testing.T) {
 	}
 	if _, err := b.Resume("Sam", plan.CheckReader); err == nil || err.Error() != "revoked" {
 		t.Fatalf("resuming a revoked grant: %v", err)
+	}
+}
+
+type crashBoundaryStore struct {
+	ledger.Store
+	afterCallback func(*ledger.State)
+	afterCommit   func()
+}
+
+func (s *crashBoundaryStore) Transaction(fn func(*ledger.State)) error {
+	err := s.Store.Transaction(func(state *ledger.State) {
+		fn(state)
+		if s.afterCallback != nil {
+			s.afterCallback(state)
+		}
+	})
+	if err == nil && s.afterCommit != nil {
+		s.afterCommit()
+	}
+	return err
+}
+
+func TestSQLiteRecoversAtCommitBoundaries(t *testing.T) {
+	const key = sqliteKeyPrefix + "commit-boundary"
+	if stage := os.Getenv(sqliteCrashStageEnv); stage != "" {
+		store, err := sqlite.Create(os.Getenv(sqliteCrashPathEnv))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		boundary := &crashBoundaryStore{Store: store}
+		requests := 0
+		s := newScenarioWithStore(t, boundary, 2, func(req github.Request) (github.Response, error) {
+			if req.Action != plan.PRRead || req.Page != 1 || requests != 0 {
+				t.Fatalf("unexpected dispatch: %+v", req)
+			}
+			requests++
+			return github.Response{Title: sqlitePrivateTitle, Head: head}, nil
+		})
+		var pendingAttempt string
+		boundary.afterCallback = func(state *ledger.State) {
+			attempts := state.Calls[0].Attempts
+			if len(attempts) == 0 {
+				return
+			}
+			pendingAttempt = attempts[0].Outcome
+			if stage == "uncommitted reservation" && pendingAttempt == "reserved" && requests == 0 {
+				os.Exit(sqliteCrashExit)
+			}
+		}
+		boundary.afterCommit = func() {
+			if (stage == "committed reservation" && pendingAttempt == "reserved" && requests == 0) ||
+				(stage == "recorded response" && pendingAttempt == "response" && requests == 1) {
+				os.Exit(sqliteCrashExit)
+			}
+		}
+		s.broker.Call(s.pr, s.input(plan.PRRead, key))
+		t.Fatalf("expected exit at %s", stage)
+	}
+
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		stage   string
+		attempt string
+	}{
+		{stage: "uncommitted reservation"},
+		{stage: "committed reservation", attempt: "unknown"},
+		{stage: "recorded response", attempt: "response"},
+	} {
+		t.Run(tc.stage, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "broker.db")
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestSQLiteRecoversAtCommitBoundaries$")
+			cmd.Env = append(os.Environ(), sqliteCrashPathEnv+"="+path, sqliteCrashStageEnv+"="+tc.stage)
+			output, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != sqliteCrashExit {
+				t.Fatalf("expected exit at %s, got %v (%v)\n%s", tc.stage, err, ctx.Err(), output)
+			}
+			assertSQLiteRedacted(t, "subprocess output", output)
+			assertSQLiteFilesRedacted(t, path)
+
+			store, _ := openSQLite(t, path)
+			s := newUnissuedScenario(t, 2)
+			requests := 0
+			b := broker.New(store, adapterFunc(func(github.Request) (github.Response, error) {
+				requests++
+				return github.Response{Title: sqlitePrivateTitle, Head: head}, nil
+			}), s.currentPolicy, s.now)
+			r := readReceipt(t, b)
+			pages, outcomes := []int{}, []string{}
+			if tc.attempt != "" {
+				pages, outcomes = []int{1}, []string{tc.attempt}
+			}
+			if r.Pin != "" || r.Used != len(pages) || len(r.Calls) != 1 ||
+				r.Calls[0].Decision != broker.Unknown || r.Calls[0].Reason != "dispatch_uncertain" ||
+				!sqliteAttemptsMatch(r.Calls[0].Attempts, pages, outcomes) {
+				t.Fatalf("unexpected receipt after recovery at %s: %+v", tc.stage, r)
+			}
+			pr := resumeSQLite(t, b, plan.PRReader)
+			assertOutcome(t, b.Call(pr, s.input(plan.PRRead, key)), broker.Unknown, "dispatch_uncertain")
+			if requests != 0 {
+				t.Fatal("replay dispatched an interrupted call")
+			}
+			assertOutcome(t, b.Call(pr, s.input(plan.PRRead, sqliteKeyPrefix+"fresh")), broker.OK, "allowed")
+			r = readReceipt(t, b)
+			if requests != 1 || r.Pin != head || r.Used != len(pages)+1 || sqliteAttemptCount(r) != r.Used ||
+				len(r.Calls) != 3 || !r.Calls[1].Replay {
+				t.Fatalf("recovered reservations and fresh dispatch do not reconcile: %+v", r)
+			}
+			assertSQLiteReceiptRedacted(t, r)
+			assertSQLiteFilesRedacted(t, path)
+		})
+	}
+}
+
+func TestSQLiteRevocationStopsContinuationWithSpareBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		response    github.Response
+		err         error
+		wantAttempt string
+	}{
+		{"next page", github.Response{
+			Checks: []github.Check{{Name: sqlitePrivateCheck, Status: "completed"}}, More: true,
+		}, nil, "response"},
+		{"retry", github.Response{Retryable: true}, errors.New(sqliteFakeSecret), "retryable_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const cap = 4
+			path := filepath.Join(t.TempDir(), "broker.db")
+			store, _ := openSQLite(t, path)
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			var requests atomic.Int32
+			s := newScenarioWithStore(t, store, cap, func(req github.Request) (github.Response, error) {
+				switch requests.Add(1) {
+				case 1:
+					return github.Response{Title: sqlitePrivateTitle, Head: head}, nil
+				case 2:
+					if req.Action == plan.ChecksList && req.Head == head && req.Page == 1 {
+						close(entered)
+						<-release
+						return tc.response, tc.err
+					}
+				}
+				return github.Response{}, errors.New("unexpected continuation")
+			})
+			assertOutcome(t, s.broker.Call(s.pr, s.input(plan.PRRead, sqliteKeyPrefix+"metadata")), broker.OK, "allowed")
+			done := make(chan broker.Result, 1)
+			go func() { done <- s.broker.Call(s.checks, s.input(plan.ChecksList, sqliteKeyPrefix+"checks")) }()
+			receive(t, entered)
+			if err := s.broker.Revoke("Sam"); err != nil {
+				t.Fatal(err)
+			}
+			unblock()
+			assertOutcome(t, receive(t, done), broker.Denied, "revoked")
+			r := readReceipt(t, s.broker)
+			if r.EndReason != "revoked" || r.Used != 2 || r.Cap != cap || int(requests.Load()) != r.Used ||
+				sqliteAttemptCount(r) != r.Used || len(r.Calls) != 2 || !r.Calls[1].Suppressed ||
+				!sqliteAttemptsMatch(r.Calls[1].Attempts, []int{1}, []string{tc.wantAttempt}) {
+				t.Fatalf("revoked continuation did not reconcile with dispatch: %+v", r)
+			}
+			assertSQLiteReceiptRedacted(t, r)
+			assertSQLiteFilesRedacted(t, path)
+		})
 	}
 }
 

@@ -318,14 +318,15 @@ func TestRuntimeRejectsBadAttachedStreams(t *testing.T) {
 		{name: "coordinator spoof", role: plan.Coordinator, calls: []workerCall{
 			{tool: "grants.delegate", args: `{"role":"pr-reader","actor_id":"uid-501","grant_id":"grant-1"}`, want: "rpc_error"},
 		}, wantReason: "invalid_worker_protocol"},
-		{name: "sibling action", role: plan.PRReader, calls: []workerCall{
-			{tool: "actions.call", args: `{"action":"github.checks.list","key":"other"}`, want: "denied"},
-		}, wantReason: "broker_denied"},
+		{name: "sibling client name", role: plan.PRReader, attach: "sibling-name", wantReason: "broker_denied"},
 		{name: "human operation", role: plan.PRReader, calls: []workerCall{
 			{tool: "grants.revoke", args: `{"grant_id":"grant-1"}`, want: "rpc_error"},
 		}, wantReason: "invalid_worker_protocol"},
-		{name: "resource spoof", role: plan.PRReader, calls: []workerCall{
-			{tool: "actions.call", args: `{"action":"github.pr.read","key":"other","repo":"outside/scope","pr":999}`, want: "rpc_error"},
+		{name: "repository spoof", role: plan.PRReader, calls: []workerCall{
+			{tool: "actions.call", args: `{"action":"github.pr.read","key":"other","repo":"outside/scope"}`, want: "rpc_error"},
+		}, wantReason: "invalid_worker_protocol"},
+		{name: "PR spoof", role: plan.PRReader, calls: []workerCall{
+			{tool: "actions.call", args: `{"action":"github.pr.read","key":"other","pr":999}`, want: "rpc_error"},
 		}, wantReason: "invalid_worker_protocol"},
 		{name: "unapproved child", role: plan.Coordinator, calls: []workerCall{
 			{tool: "grants.delegate", args: `{"role":"uid-501"}`, want: "denied"},
@@ -355,6 +356,17 @@ func TestRuntimeRejectsBadAttachedStreams(t *testing.T) {
 					return handle(nil, nil)
 				case "none":
 					return nil
+				case "sibling-name":
+					init := strings.Replace(initialize, "test-worker", plan.CheckReader, 1)
+					discover := workerCall{tool: "actions.discover", args: "{}"}
+					input := init + initialized + discover.frame(1) + readAction(plan.ChecksList).frame(2)
+					var output bytes.Buffer
+					err := handle(strings.NewReader(input), &output)
+					if !strings.Contains(output.String(), `"data":{"role":"pr-reader","action":"github.pr.read","children":[]}`) ||
+						!strings.Contains(output.String(), `"decision":"denied","reason":"out_of_scope"`) {
+						t.Errorf("spoofed client name did not preserve the attachment's scope: %s", &output)
+					}
+					return err
 				case "pipeline":
 					read := readAction(plan.PRRead)
 					another := workerCall{tool: "actions.call", args: `{"action":"github.pr.read","key":"pipelined"}`}
@@ -385,6 +397,40 @@ func TestRuntimeRejectsBadAttachedStreams(t *testing.T) {
 			}
 			denied(t, s, Request{Op: OpRun, GrantID: grant}, errRuntimeUsed)
 		})
+	}
+}
+
+func TestRuntimeMCPRejectsApprovalWithValidProposal(t *testing.T) {
+	s := openService(t, t.TempDir(), clockTime)
+	grant := approveGrant(t, s, true)
+	pending := send(t, s, previewReq(false)).Preview
+	approval := workerCall{
+		tool: "plans.approve",
+		args: fmt.Sprintf(`{"version":%d,"digest":%q}`, pending.Version, pending.Digest),
+	}
+	enableRunner(t, s, runnerFunc(func(ctx context.Context, role string, handle func(io.Reader, io.Writer) error) error {
+		if role != plan.PRReader {
+			return attachWorker(ctx, handle, script(workerCalls(role, true), "", nil))
+		}
+		init := strings.Replace(initialize, "test-worker", human, 1)
+		var output bytes.Buffer
+		err := handle(strings.NewReader(init+initialized+approval.frame(1)), &output)
+		if !strings.Contains(output.String(), `"id":1,"error":{"code":-32602`) {
+			t.Errorf("expected approval attempt to be rejected at the MCP boundary: %s", &output)
+		}
+		return err
+	}))
+	send(t, s, Request{Op: OpRun, GrantID: grant})
+	waitRuntime(t, s)
+	result := send(t, s, Request{Op: OpReceipt, GrantID: grant})
+	if result.Run.State != "failed" || result.Run.Reason != "invalid_worker_protocol" ||
+		result.Receipt.Used != 0 || result.Receipt.EndReason != "active" {
+		t.Fatalf("bad approval attempt changed the active grant: %+v, %+v", result.Run, result.Receipt)
+	}
+	nextGrant := fmt.Sprintf("grant-%d", pending.Version)
+	denied(t, s, Request{Op: OpReceipt, GrantID: nextGrant}, errGrant)
+	if receipt := send(t, s, decisionReq(OpApprove, pending)).Receipt; receipt.RootGrantID != nextGrant {
+		t.Fatalf("human approval did not issue the pending grant: %+v", receipt)
 	}
 }
 
