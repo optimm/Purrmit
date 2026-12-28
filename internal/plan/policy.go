@@ -18,7 +18,13 @@ const (
 var (
 	repositoryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
 	humanIdentity  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]*$`)
+	profileName    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 )
+
+// ValidProfileName reports whether a name can identify a workspace profile.
+func ValidProfileName(name string) bool {
+	return profileName.MatchString(name)
+}
 
 // Clone returns a copy with independent permission slices.
 func (p Policy) Clone() Policy {
@@ -34,6 +40,9 @@ func (p Policy) Clone() Policy {
 func Validate(p Plan, policy Policy) error {
 	if p.Schema != planSchema || p.Service != githubService {
 		return errors.New("unsupported plan schema or service")
+	}
+	if p.ProfileName != "" && !ValidProfileName(p.ProfileName) {
+		return errors.New("invalid plan profile name")
 	}
 	if !validHuman(p.Creator) || policy.Human != p.Creator {
 		return errors.New("plan creator is outside the current human policy")

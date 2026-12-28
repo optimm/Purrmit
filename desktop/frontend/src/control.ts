@@ -9,6 +9,7 @@ export type Policy = {
 type Plan = {
   Schema: string; Service: string; Creator: string; Resource: Resource;
   Roles: List<Role>; Actions: List<Action>; Duration: number; Deadline: string; Cap: number;
+  ProfileName?: string;
 };
 export type Preview = { Version: number; Digest: string; Plan: Plan; Diff: List<string> };
 type VersionRef = { Version: number; Digest: string };
@@ -28,7 +29,11 @@ export type ReadResult = {
 };
 type RunStatus = { state: string; roles: List<string>; reason?: string; preview?: Preview };
 export type Grant = { Receipt: Receipt; HumanOnly: boolean; Run?: RunStatus | null };
-export type Overview = { Policy: Policy; Pending: List<Preview>; Grants: List<Grant>; RuntimeEnabled: boolean; More: boolean };
+export type AccessProfile = { Name: string; HumanOnly: boolean; Checks: boolean; Minutes: number; Cap: number; Credential: string };
+export type Overview = {
+  Policy: Policy; Pending: List<Preview>; Grants: List<Grant>; RuntimeEnabled: boolean; More: boolean;
+  Profiles?: List<AccessProfile>; Credential: string;
+};
 export type AppConfig = { AppID: number; InstallationID: number; RepositoryID: number };
 type Response = {
   overview?: Overview; github_app?: AppConfig; preview?: Preview; receipt?: Receipt;
@@ -38,6 +43,9 @@ type Bridge = {
   Overview: () => Promise<string>;
   StartOffline: () => Promise<string>;
   Preview: (checks: boolean, humanOnly: boolean, minutes: number, cap: number) => Promise<string>;
+  PreviewProfile: (name: string, checks: boolean, humanOnly: boolean, minutes: number, cap: number) => Promise<string>;
+  CreateProfile: (name: string, humanOnly: boolean, checks: boolean, minutes: number, cap: number, credential: string) => Promise<string>;
+  DeleteProfile: (name: string) => Promise<string>;
   Approve: (version: number, digest: string) => Promise<string>;
   Reject: (version: number, digest: string) => Promise<string>;
   Run: (grantID: string) => Promise<string>;
@@ -78,6 +86,9 @@ export async function call<K extends keyof Bridge>(method: K, ...args: Parameter
 }
 
 export const minutesIn = (duration: number) => duration / 60_000_000_000;
+export const maxMinutesIn = (policy: Policy) => Math.floor(minutesIn(policy.MaxDuration));
+export const permitsChecks = (policy: Policy, humanOnly: boolean) =>
+  ((humanOnly ? policy.HumanPerform : policy.HumanDelegate) ?? []).includes('github.checks.list');
 export const scopeText = (resource: Resource) => `${resource.Repo} · PR #${resource.PR}`;
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const at = (value: string) => new Date(value).getUTCFullYear() > 1

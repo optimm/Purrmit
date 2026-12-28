@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Approvals } from './approvals';
-import { brokerFlag, call, errorText, scopeText, type AppConfig, type Overview, type Preview } from './control';
+import { brokerFlag, call, errorText, scopeText, type AccessProfile, type AppConfig, type Overview, type Preview } from './control';
 import { Badge, Card, Empty, Heading, Icon, Repo } from './ui';
 import { Activity, Profiles, Sessions, Vault, type TransientRead } from './workspace';
 import './style.css';
@@ -14,7 +14,7 @@ const views = {
   activity: { label: 'Activity', section: 'Oversight' },
 } as const;
 type View = keyof typeof views;
-type Mutation = 'Preview' | 'Approve' | 'Reject' | 'Run' | 'Revoke';
+type Mutation = 'Preview' | 'Approve' | 'Reject' | 'Run' | 'Revoke' | 'CreateProfile' | 'DeleteProfile';
 type Operation = { name: Mutation; id: string };
 type Workspace = { overview: Overview; managedOffline: boolean; app?: AppConfig };
 
@@ -147,14 +147,16 @@ function App() {
   }
 
   async function mutate(name: Mutation, id: string, perform: () => Promise<string>) {
-    if (lock.current) return;
+    if (lock.current) return false;
     lock.current = true;
     setOperation({ name, id });
     setFeedback(null);
     try {
       setFeedback({ message: await perform() });
+      return true;
     } catch (error) {
       setFeedback({ message: errorText(error), error: true });
+      return false;
     } finally {
       await refresh();
       lock.current = false;
@@ -162,13 +164,30 @@ function App() {
     }
   }
 
-  function create(checks: boolean, humanOnly: boolean, minutes: number, cap: number) {
+  function create(checks: boolean, humanOnly: boolean, minutes: number, cap: number, profileName?: string) {
     void mutate('Preview', '', async () => {
-      const response = await call('Preview', checks, humanOnly, minutes, cap);
+      const response = profileName ? await call('PreviewProfile', profileName, checks, humanOnly, minutes, cap) :
+        await call('Preview', checks, humanOnly, minutes, cap);
       if (!response.preview) throw new Error('The broker did not return a request preview.');
       setSelection(response.preview);
       setOpen(false);
       return `Request ${response.preview.Version} is ready for review.`;
+    });
+  }
+
+  function createProfile(profile: AccessProfile) {
+    return mutate('CreateProfile', profile.Name, async () => {
+      const response = await call('CreateProfile', profile.Name, profile.HumanOnly, profile.Checks, profile.Minutes, profile.Cap, profile.Credential);
+      if (!response.overview?.Profiles?.some(item => item.Name === profile.Name)) throw new Error('The broker did not confirm the saved profile.');
+      return `Profile ${profile.Name} saved.`;
+    });
+  }
+
+  function deleteProfile(name: string) {
+    return mutate('DeleteProfile', name, async () => {
+      const response = await call('DeleteProfile', name);
+      if (!response.overview || response.overview.Profiles?.some(item => item.Name === name)) throw new Error('The broker did not confirm the deletion.');
+      return `Profile ${name} deleted.`;
     });
   }
 
@@ -231,6 +250,7 @@ function App() {
   const { overview, app, managedOffline } = workspace ?? {};
   const pending = overview?.Pending ?? [];
   const grants = overview?.Grants ?? [];
+  const profiles = overview?.Profiles ?? [];
   const selected = pending.find(preview => preview.Version === selection?.Version && preview.Digest === selection.Digest);
   function select(version: number) {
     const preview = pending.find(item => item.Version === version);
@@ -289,9 +309,9 @@ function App() {
               {feedback && <div className={`feedback ${feedback.error ? 'error' : ''}`} role={feedback.error ? 'alert' : 'status'}>
                 <Icon name="info"/><span>{feedback.message}</span><button className="btn icon-button" aria-label="Dismiss message" onClick={() => setFeedback(null)}><Icon name="close"/></button>
               </div>}
-              {view === 'approvals' && <Approvals policy={overview.Policy} runtime={overview.RuntimeEnabled} managedOffline={!!managedOffline}
+              {view === 'approvals' && <Approvals policy={overview.Policy} profiles={profiles} runtime={overview.RuntimeEnabled} managedOffline={!!managedOffline}
                 firstRequest={grants.length === 0} pending={pending} selected={selected} select={select}
-                busy={!!operation} open={open} setOpen={setOpen} create={create} decide={decide}/>}
+                busy={!!operation} open={open} setOpen={setOpen} create={create} decide={decide} manageProfiles={() => navigate('profiles')}/>}
               {view === 'sessions' && <Sessions grants={grants} runtime={overview.RuntimeEnabled} operation={sessionOperation}
                 read={visibleRead} readID={readID} dismiss={clearRead} act={act} activity={() => navigate('activity')}
                 review={version => {
@@ -302,7 +322,9 @@ function App() {
                   select(version);
                   navigate('approvals');
                 }}/>}
-              {view === 'profiles' && <Profiles policy={overview.Policy}/>}
+              {view === 'profiles' && <Profiles policy={overview.Policy} profiles={profiles} credential={overview.Credential}
+                runtime={overview.RuntimeEnabled} busy={!!operation} create={createProfile} remove={deleteProfile}
+                request={() => { setOpen(true); navigate('approvals'); }}/>}
               {view === 'activity' && <Activity grants={grants}/>}
               {overview.More && (view === 'approvals' || view === 'sessions' || view === 'activity') &&
                 <p className="small more">The broker returned a limited set of recent records for {scopeText(overview.Policy.Resource)}.</p>}

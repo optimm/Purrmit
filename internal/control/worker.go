@@ -159,6 +159,15 @@ func (b *runtimeBinding) propose(call mcp.Call) mcp.Result {
 		call.Cap <= 0 || call.Cap > s.policy.MaxCap {
 		return mcp.Result{Decision: broker.Denied, Reason: "proposal_not_allowed"}
 	}
+	duration := time.Duration(call.DurationSeconds) * time.Second
+	if b.approved.ProfileName != "" {
+		// A replacement template with the same name cannot enlarge a running
+		// grant's authority to request a follow-up.
+		checks := slices.ContainsFunc(b.approved.Actions, func(action plan.Action) bool { return action.Name == plan.ChecksList })
+		if (*call.Checks && !checks) || duration > b.approved.Duration || call.Cap > b.approved.Cap {
+			return mcp.Result{Decision: broker.Denied, Reason: "proposal_not_allowed"}
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if result := b.checkActive(); result.Decision != "" {
@@ -166,7 +175,7 @@ func (b *runtimeBinding) propose(call mcp.Call) mcp.Result {
 	}
 	response, err := s.preview(Request{
 		Op: OpPreview, Repo: b.approved.Resource.Repo, PR: b.approved.Resource.PR,
-		Checks: *call.Checks, Duration: time.Duration(call.DurationSeconds) * time.Second, Cap: call.Cap,
+		Checks: *call.Checks, Duration: duration, Cap: call.Cap, ProfileName: b.approved.ProfileName,
 	})
 	if err != nil {
 		if errors.Is(err, errHistory) {

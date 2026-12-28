@@ -28,6 +28,7 @@ type controlState struct {
 	Approved  plan.VersionRef
 	Issuing   plan.VersionRef
 	GitHubApp *github.AppConfig `json:",omitempty"`
+	Profiles  []Profile         `json:",omitempty"`
 }
 
 type stateRecord struct {
@@ -55,6 +56,9 @@ func (s *Service) restore() error {
 	}
 	if (saved.GitHubApp == nil) != (s.app == nil) || (s.app != nil && *saved.GitHubApp != *s.app) {
 		return errHistoryMode
+	}
+	if !s.validProfiles(saved.Profiles) {
+		return errHistory
 	}
 	versions, err := s.ledgerVersions()
 	if err != nil {

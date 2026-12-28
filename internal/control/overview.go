@@ -21,6 +21,8 @@ func (s *Service) overview() (Response, error) {
 	count := min(len(versions), overviewLimit)
 	overview := &Overview{
 		Policy:         s.policy.Clone(),
+		Credential:     s.credential(),
+		Profiles:       append([]Profile{}, s.state.Profiles...),
 		Pending:        pending,
 		Grants:         make([]GrantSummary, 0, count),
 		RuntimeEnabled: s.runner != nil,

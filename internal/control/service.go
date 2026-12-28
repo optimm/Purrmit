@@ -139,6 +139,10 @@ func (s *Service) Handle(req Request) (response Response, err error) {
 		return s.startRun(req)
 	case OpOverview:
 		return s.overview()
+	case OpCreateProfile:
+		return s.createProfile(*req.Profile)
+	case OpDeleteProfile:
+		return s.deleteProfile(req.ProfileName)
 	default:
 		return Response{}, errInvalidRequest
 	}
@@ -147,8 +151,8 @@ func (s *Service) Handle(req Request) (response Response, err error) {
 func (r Request) valid() bool {
 	switch r.Op {
 	case OpPreview:
-		return r == (Request{Op: r.Op, Repo: r.Repo, PR: r.PR, Duration: r.Duration, Cap: r.Cap, Checks: r.Checks, HumanOnly: r.HumanOnly}) &&
-			r.Repo != "" && r.PR > 0 && r.Duration > 0 && r.Cap > 0
+		return r == (Request{Op: r.Op, Repo: r.Repo, PR: r.PR, Duration: r.Duration, Cap: r.Cap, Checks: r.Checks, HumanOnly: r.HumanOnly, ProfileName: r.ProfileName}) &&
+			r.Repo != "" && r.PR > 0 && r.Duration > 0 && r.Cap > 0 && (r.ProfileName == "" || plan.ValidProfileName(r.ProfileName))
 	case OpApprove, OpReject:
 		return r == (Request{Op: r.Op, Version: r.Version, Digest: r.Digest}) &&
 			r.Version > 0 && validDigest(r.Digest)
@@ -156,6 +160,10 @@ func (r Request) valid() bool {
 		return r == (Request{Op: r.Op, GrantID: r.GrantID}) && grantVersion(r.GrantID) > 0
 	case OpOverview:
 		return r == (Request{Op: OpOverview})
+	case OpCreateProfile:
+		return r == (Request{Op: r.Op, Profile: r.Profile}) && r.Profile != nil && plan.ValidProfileName(r.Profile.Name)
+	case OpDeleteProfile:
+		return r == (Request{Op: r.Op, ProfileName: r.ProfileName}) && plan.ValidProfileName(r.ProfileName)
 	default:
 		return false
 	}
@@ -183,7 +191,7 @@ func (s *Service) preview(req Request) (Response, error) {
 		return Response{}, errHistory
 	}
 	if (plan.Resource{Repo: req.Repo, PR: req.PR}) != s.policy.Resource ||
-		req.Duration > s.policy.MaxDuration || req.Cap > s.policy.MaxCap {
+		req.Duration > s.policy.MaxDuration || req.Cap > s.policy.MaxCap || !s.permitsProfilePreview(req) {
 		return Response{}, errPolicy
 	}
 	if err := s.verifyLatestGrant(); err != nil {
@@ -191,7 +199,9 @@ func (s *Service) preview(req Request) (Response, error) {
 		return Response{}, errHistory
 	}
 	now := s.now()
-	p, err := s.plans.Preview(requestedPlan(s.policy, req.Duration, req.Cap, req.Checks, req.HumanOnly, now), s.policy, now)
+	requested := requestedPlan(s.policy, req.Duration, req.Cap, req.Checks, req.HumanOnly, now)
+	requested.ProfileName = req.ProfileName
+	p, err := s.plans.Preview(requested, s.policy, now)
 	if err != nil {
 		return Response{}, errPolicy
 	}

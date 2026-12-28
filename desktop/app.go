@@ -16,8 +16,9 @@ import (
 )
 
 var (
-	errBrokerUnavailable = errors.New("could not reach the local broker. Start it with the same state directory")
-	errInvalidPreview    = errors.New("duration or request cap is outside the broker policy")
+	errBrokerUnavailable  = errors.New("could not reach the local broker. Start it with the same state directory")
+	errInvalidPreview     = errors.New("duration or request cap is outside the broker policy")
+	errInvalidProfileName = errors.New("a profile name is required")
 )
 
 // App exposes the desktop review actions for one state directory.
@@ -83,7 +84,31 @@ func (a *App) Overview() (string, error) {
 	return a.call(control.Request{Op: control.OpOverview})
 }
 
+func (a *App) CreateProfile(name string, humanOnly, checks bool, minutes, cap int, credential string) (string, error) {
+	return a.call(control.Request{Op: control.OpCreateProfile, Profile: &control.Profile{
+		Name: name, HumanOnly: humanOnly, Checks: checks, Minutes: minutes, Cap: cap, Credential: credential,
+	}})
+}
+
+func (a *App) DeleteProfile(name string) (string, error) {
+	if name == "" {
+		return "", errInvalidProfileName
+	}
+	return a.call(control.Request{Op: control.OpDeleteProfile, ProfileName: name})
+}
+
 func (a *App) Preview(checks, humanOnly bool, minutes, cap int) (string, error) {
+	return a.preview("", checks, humanOnly, minutes, cap)
+}
+
+func (a *App) PreviewProfile(name string, checks, humanOnly bool, minutes, cap int) (string, error) {
+	if name == "" {
+		return "", errInvalidProfileName
+	}
+	return a.preview(name, checks, humanOnly, minutes, cap)
+}
+
+func (a *App) preview(name string, checks, humanOnly bool, minutes, cap int) (string, error) {
 	resp, err := a.request(control.Request{Op: control.OpOverview})
 	if err != nil {
 		return "", err
@@ -96,7 +121,7 @@ func (a *App) Preview(checks, humanOnly bool, minutes, cap int) (string, error) 
 		return "", errInvalidPreview
 	}
 	return a.call(control.Request{
-		Op: control.OpPreview, Repo: policy.Resource.Repo, PR: policy.Resource.PR,
+		Op: control.OpPreview, Repo: policy.Resource.Repo, PR: policy.Resource.PR, ProfileName: name,
 		Duration: time.Duration(minutes) * time.Minute, Cap: cap, Checks: checks, HumanOnly: humanOnly,
 	})
 }

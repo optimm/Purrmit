@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"agent-security/internal/control"
 	"agent-security/internal/plan"
 )
 
@@ -22,6 +24,55 @@ func defaultTestApp(t *testing.T) *App {
 	app := newApp(filepath.Join(home, ".agent-security"), true)
 	t.Cleanup(app.close)
 	return app
+}
+
+func TestDesktopOfflineProfileRoundTrip(t *testing.T) {
+	app := defaultTestApp(t)
+	data, err := app.StartOffline()
+	if got := decodeResponse(t, data, err).Overview; got == nil || got.Credential != "offline" {
+		t.Fatalf("unexpected offline credential: %s", data)
+	}
+	profile := control.Profile{Name: "daily", HumanOnly: true, Checks: true, Minutes: 2, Cap: 1, Credential: "offline"}
+	data, err = app.CreateProfile(profile.Name, profile.HumanOnly, profile.Checks, profile.Minutes, profile.Cap, profile.Credential)
+	if got := decodeResponse(t, data, err).Overview; got == nil || len(got.Profiles) != 1 || got.Profiles[0] != profile {
+		t.Fatalf("unexpected profile creation response: %s", data)
+	}
+	app.close()
+
+	reopened := newApp(app.state, true)
+	t.Cleanup(reopened.close)
+	data, err = reopened.Overview()
+	if got := decodeResponse(t, data, err).Overview; got == nil || len(got.Profiles) != 1 || got.Profiles[0] != profile {
+		t.Fatalf("profile did not survive desktop relaunch: %s", data)
+	}
+	if _, err := reopened.PreviewProfile("", true, true, 2, 1); err != errInvalidProfileName {
+		t.Fatalf("unnamed profile preview returned %v", err)
+	}
+	policyError := control.ErrorFromPublic("request is outside the configured read policy")
+	if _, err := reopened.PreviewProfile(profile.Name, profile.Checks, profile.HumanOnly, profile.Minutes, profile.Cap+1); err == nil || err != policyError {
+		t.Fatalf("preview exceeding saved profile cap returned %v", err)
+	}
+	data, err = reopened.PreviewProfile(profile.Name, profile.Checks, profile.HumanOnly, profile.Minutes, profile.Cap)
+	preview := decodeResponse(t, data, err).Preview
+	if preview == nil || preview.Plan.ProfileName != profile.Name || preview.Plan.Cap != profile.Cap || preview.Plan.Duration != 2*time.Minute ||
+		!plan.IsHumanOnly(preview.Plan) || len(preview.Plan.Actions) != 2 {
+		t.Fatalf("unexpected named preview: %s", data)
+	}
+	data, err = reopened.Approve(preview.Version, preview.Digest)
+	grant := decodeResponse(t, data, err).Receipt.RootGrantID
+	data, err = reopened.Read(grant)
+	result := decodeResponse(t, data, err)
+	if result.Read != nil || result.Receipt == nil || result.Receipt.Used != 1 || result.Receipt.Cap != 1 ||
+		len(result.Receipt.Calls) != 2 || result.Receipt.Calls[1].Reason != "budget_exhausted" {
+		t.Fatalf("named grant did not enforce the cap: %s", data)
+	}
+	data, err = reopened.DeleteProfile(profile.Name)
+	if got := decodeResponse(t, data, err).Overview; got == nil || len(got.Profiles) != 0 {
+		t.Fatalf("unexpected profile deletion response: %s", data)
+	}
+	if _, err := reopened.PreviewProfile(profile.Name, profile.Checks, profile.HumanOnly, profile.Minutes, profile.Cap); err == nil || err != policyError {
+		t.Fatalf("preview with deleted profile returned %v", err)
+	}
 }
 
 func TestDesktopOfflineWorkspaceRelaunch(t *testing.T) {

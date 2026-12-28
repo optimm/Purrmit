@@ -118,6 +118,14 @@ open './desktop/build/Agent Security.app' --args --state "$HOME/.agent-security-
 
 Run the desktop bridge tests with `(cd desktop && go test ./...)`.
 
+### Reuse access limits with a profile
+
+Open **Profiles** and choose **New profile**. Give the template a unique name of up to 32 characters. Start with a lowercase letter and use lowercase letters, digits, and hyphens. Choose human-only access for direct reads or delegated workers for agent execution. Then set whether the template allows check results, its maximum lifetime, and its shared request cap. A workspace holds up to 16 profiles.
+
+Profiles are request templates for the trusted workspace operator. The broker supplies the credential reference, either the offline adapter or its configured GitHub App ID. Profiles store no secrets and grant no separate identity or access. Delegated worker sessions require a [runtime-enabled broker](#run-the-docker-isolation-and-mcp-probe).
+
+In **Approvals**, choose **New request** and select a saved **Access profile**. The access mode is fixed by the profile. You can shorten the lifetime, lower the cap, or omit allowed check results before creating a preview. **Manual request** is also available. Review the profile name and the exact permissions, limits, and digest before approving. Deleting a profile removes it from future requests. Pending previews and issued grants keep the permissions and limits they already carry.
+
 ### Manage a GitHub App key in Vault
 
 Open **Vault**, enter the decimal GitHub App ID, and choose **Add from PEM…**. Select the GitHub App's RSA private key PEM in the macOS file picker. The desktop validates the PEM locally and adds it to the default Keychain for your macOS user under service `agent-security.github-app` and account equal to the App ID. Keychain items are shared across workspaces for that user. Add preserves an existing item for the same ID. Keep the source PEM out of command arguments, environment variables, repository files, and Docker configuration.

@@ -1,24 +1,25 @@
 import React, { useState, type FormEvent } from 'react';
-import { at, minutesIn, scopeText, type Policy, type Preview } from './control';
+import { at, maxMinutesIn, minutesIn, permitsChecks, scopeText, type AccessProfile, type Policy, type Preview } from './control';
 import { Badge, Card, Empty, Heading, Icon, Note, Repo, Roles, Scope } from './ui';
 
-function RequestForm({policy, runtime, busy, create, cancel}: {
-  policy: Policy; runtime: boolean; busy: boolean; create: (checks: boolean, humanOnly: boolean, minutes: number, cap: number) => void;
-  cancel: () => void;
+type CreatePreview = (checks: boolean, humanOnly: boolean, minutes: number, cap: number, profileName?: string) => void;
+
+function RequestLimits({policy, profile, runtime, busy, create, cancel}: {
+  policy: Policy; profile?: AccessProfile; runtime: boolean; busy: boolean; create: CreatePreview; cancel: () => void;
 }) {
-  const maxMinutes = Math.min(10, minutesIn(policy.MaxDuration));
-  const maxCap = Math.min(6, policy.MaxCap);
-  const [checks, setChecks] = useState(false);
-  const [humanOnly, setHumanOnly] = useState(!runtime);
-  const [minutes, setMinutes] = useState(String(Math.min(5, maxMinutes)));
-  const [cap, setCap] = useState(String(Math.min(4, maxCap)));
-  const actions = humanOnly ? policy.HumanPerform ?? [] : policy.HumanDelegate ?? [];
-  const canCheck = actions.includes('github.checks.list');
+  const maxMinutes = Math.min(maxMinutesIn(policy), profile?.Minutes ?? Infinity);
+  const maxCap = Math.min(policy.MaxCap, profile?.Cap ?? Infinity);
+  const [checks, setChecks] = useState(profile?.Checks ?? false);
+  const [manualMode, setManualMode] = useState(!runtime);
+  const humanOnly = profile?.HumanOnly ?? manualMode;
+  const [minutes, setMinutes] = useState(String(profile ? maxMinutes : Math.min(5, maxMinutes)));
+  const [cap, setCap] = useState(String(profile ? maxCap : Math.min(4, maxCap)));
+  const canCheck = permitsChecks(policy, humanOnly) && (profile?.Checks ?? true);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    create(checks && canCheck, humanOnly, Number(minutes), Number(cap));
+    create(checks && canCheck, humanOnly, Number(minutes), Number(cap), profile?.Name);
   }
-  return <Card title="Request access" aside={<span className="small">Broker policy</span>}>
+  return (
     <form onSubmit={submit}>
       <fieldset disabled={busy}>
         <div className="form-layout">
@@ -28,18 +29,47 @@ function RequestForm({policy, runtime, busy, create, cancel}: {
         </div>
         <div className="check-list">
           <label className="check"><input type="checkbox" checked={checks && canCheck} disabled={!canCheck} onChange={event => setChecks(event.target.checked)}/><span><strong>Include check results</strong><small>Read checks for the pull request’s pinned head.</small></span></label>
-          <label className="check"><input type="checkbox" checked={humanOnly} onChange={event => setHumanOnly(event.target.checked)}/><span><strong>Human-only access</strong><small>{runtime ? 'Use a direct read from the access desk.' : 'Use a direct read. This broker has no worker runtime.'}</small></span></label>
+          {profile ? <p className="small">{humanOnly ? 'This profile uses a direct read from the access desk.' : 'This profile delegates reads to workers.'}{!humanOnly && !runtime && ' Connect a runtime-enabled broker to start a worker session.'}</p> :
+            <label className="check"><input type="checkbox" checked={humanOnly} onChange={event => setManualMode(event.target.checked)}/><span><strong>Human-only access</strong><small>{runtime ? 'Use a direct read from the access desk.' : 'Use a direct read. This broker has no worker runtime.'}</small></span></label>}
         </div>
         <div className="actions"><span className="small">The lifetime starts when the preview is created.</span><span className="spacer"/><button className="btn" type="button" onClick={cancel}>Cancel</button><button className="btn primary" type="submit">{busy ? 'Creating…' : 'Create preview'}</button></div>
       </fieldset>
     </form>
+  );
+}
+
+function RequestForm({policy, profiles, runtime, busy, create, cancel, manageProfiles}: {
+  policy: Policy; profiles: AccessProfile[]; runtime: boolean; busy: boolean; create: CreatePreview;
+  cancel: () => void; manageProfiles: () => void;
+}) {
+  const [profileName, setProfileName] = useState('');
+  const profile = profiles.find(item => item.Name === profileName);
+  return <Card title="Request access" aside={<span className="small">Broker policy</span>}>
+    <div className="request-profile">
+      <label><span className="label">Access profile</span>
+        <select value={profileName} disabled={busy} onChange={event => setProfileName(event.target.value)}>
+          <option value="">Manual request</option>
+          {profileName && !profile && <option value={profileName} disabled>{profileName} · unavailable</option>}
+          {profiles.map(item => <option key={item.Name} value={item.Name}>{item.Name} · {item.HumanOnly ? 'Human only' : 'Delegated workers'}</option>)}
+        </select>
+      </label>
+      <div className="request-profile-hint">
+        <span className="small">{profile ? `This profile limits the request to ${profile.Minutes} min and ${profile.Cap} upstream requests.` : 'Use a saved profile to reuse a set of access limits.'}</span>
+        <button className="text-button" type="button" disabled={busy} onClick={manageProfiles}>Manage profiles</button>
+      </div>
+    </div>
+    {profileName && !profile ? <>
+      <Note>This profile is no longer available. Select another profile or choose a manual request.</Note>
+      <div className="actions"><span className="spacer"/><button className="btn" type="button" onClick={cancel}>Cancel</button></div>
+    </> :
+      <RequestLimits key={profile ? JSON.stringify(profile) : ''} policy={policy} profile={profile} runtime={runtime} busy={busy} create={create} cancel={cancel}/>}
   </Card>;
 }
 
-export function Approvals({policy, runtime, managedOffline, firstRequest, pending, selected, select, busy, open, setOpen, create, decide}: {
-  policy: Policy; runtime: boolean; managedOffline: boolean; firstRequest: boolean; pending: Preview[]; selected?: Preview; select: (version: number) => void; busy: boolean;
+export function Approvals({policy, profiles, runtime, managedOffline, firstRequest, pending, selected, select, busy, open, setOpen, create, decide, manageProfiles}: {
+  policy: Policy; profiles: AccessProfile[]; runtime: boolean; managedOffline: boolean; firstRequest: boolean; pending: Preview[]; selected?: Preview; select: (version: number) => void; busy: boolean;
   open: boolean; setOpen: (value: boolean) => void;
-  create: (checks: boolean, humanOnly: boolean, minutes: number, cap: number) => void;
+  create: CreatePreview; manageProfiles: () => void;
   decide: (decision: 'Approve' | 'Reject', preview: Preview) => void;
 }) {
   const plan = selected?.Plan;
@@ -59,7 +89,7 @@ export function Approvals({policy, runtime, managedOffline, firstRequest, pendin
       action={!open && <button className="btn primary" disabled={busy} onClick={() => setOpen(true)}><Icon name="plus"/>New request</button>}>
       {selected ? 'Review the exact permissions before granting access.' : 'Review requests for access to the configured pull request.'}
     </Heading>
-    {open && <RequestForm policy={policy} runtime={runtime} busy={busy} create={create} cancel={() => setOpen(false)}/>}
+    {open && <RequestForm policy={policy} profiles={profiles} runtime={runtime} busy={busy} create={create} cancel={() => setOpen(false)} manageProfiles={manageProfiles}/>}
     {pending.length > 0 && <div className="selection">
         <label><span className="label">Pending request</span><select value={selected?.Version ?? ''} disabled={busy} onChange={event => select(Number(event.target.value))}>
           {!selected && <option value="" disabled>Choose a pending request</option>}
@@ -71,7 +101,7 @@ export function Approvals({policy, runtime, managedOffline, firstRequest, pendin
       <Card title="Repository scope" aside={<code className="tag">PR #{plan.Resource.PR}</code>}>
         <Repo resource={plan.Resource}>GitHub · Requested by {plan.Creator}</Repo>
       </Card>
-      <Card title="Access summary" aside={<span className="small">Applies to the full session</span>}>
+      <Card title="Access summary" aside={plan.ProfileName ? <span className="small">Profile · <code>{plan.ProfileName}</code></span> : <span className="small">Applies to the full session</span>}>
         <div className="scope-grid">
           <Scope label="Access mode" title={direct ? 'Human only' : 'Delegated workers'}>{access}</Scope>
           <Scope label="Shared request cap" title={`${plan.Cap} upstream requests`}>Across all effective roles</Scope>

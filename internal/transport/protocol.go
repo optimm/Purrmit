@@ -27,6 +27,11 @@ type wireReply struct {
 	Error    string            `json:"error,omitempty"`
 }
 
+type wireOverview struct {
+	control.Overview
+	Profiles []json.RawMessage
+}
+
 // Each direction carries one JSON object, with EOF marking the end of the frame.
 func readObject(r io.Reader, limit int64) (map[string]json.RawMessage, error) {
 	data, err := io.ReadAll(io.LimitReader(r, limit+1))
@@ -71,6 +76,7 @@ func readObject(r io.Reader, limit int64) (map[string]json.RawMessage, error) {
 
 func readRequest(r io.Reader) (control.Request, error) {
 	var req control.Request
+	var profile json.RawMessage
 	fields, err := readObject(r, maxRequestBytes)
 	if err != nil {
 		return req, err
@@ -87,6 +93,11 @@ func readRequest(r io.Reader) (control.Request, error) {
 		allowed["cap"] = &req.Cap
 		allowed["checks"] = &req.Checks
 		allowed["human_only"] = &req.HumanOnly
+		allowed["profile_name"] = &req.ProfileName
+	case control.OpCreateProfile:
+		allowed["profile"] = &profile
+	case control.OpDeleteProfile:
+		allowed["profile_name"] = &req.ProfileName
 	case control.OpApprove, control.OpReject:
 		allowed["version"] = &req.Version
 		allowed["digest"] = &req.Digest
@@ -104,11 +115,43 @@ func readRequest(r io.Reader) (control.Request, error) {
 		}
 	}
 	for name := range allowed {
-		if name != "checks" && name != "human_only" && fields[name] == nil {
+		optional := req.Op == control.OpPreview && (name == "checks" || name == "human_only" || name == "profile_name")
+		if !optional && fields[name] == nil {
 			return req, errInvalidMessage
 		}
 	}
+	if fields["profile_name"] != nil && req.ProfileName == "" {
+		return req, errInvalidMessage
+	}
+	if profile != nil {
+		decoded, err := readProfile(profile)
+		if err != nil {
+			return req, err
+		}
+		req.Profile = &decoded
+	}
 	return req, nil
+}
+
+func readProfile(data []byte) (control.Profile, error) {
+	var profile control.Profile
+	fields, err := readObject(bytes.NewReader(data), maxRequestBytes)
+	if err != nil {
+		return profile, err
+	}
+	required := map[string]any{
+		"Name": &profile.Name, "HumanOnly": &profile.HumanOnly, "Checks": &profile.Checks,
+		"Minutes": &profile.Minutes, "Cap": &profile.Cap, "Credential": &profile.Credential,
+	}
+	if len(fields) != len(required) {
+		return profile, errInvalidMessage
+	}
+	for name, destination := range required {
+		if json.Unmarshal(fields[name], destination) != nil {
+			return profile, errInvalidMessage
+		}
+	}
+	return profile, nil
 }
 
 func readResponse(r io.Reader) (control.Response, error) {
@@ -131,11 +174,29 @@ func readResponse(r io.Reader) (control.Response, error) {
 		return resp, errRequestFailed
 	}
 	if data, ok := fields["response"]; ok {
+		var wire struct {
+			control.Response
+			Overview *wireOverview `json:"overview"`
+		}
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&resp) == nil {
-			return resp, nil
+		if dec.Decode(&wire) != nil {
+			return resp, errInvalidMessage
 		}
+		if overview := wire.Overview; overview != nil {
+			if overview.Profiles != nil {
+				overview.Overview.Profiles = make([]control.Profile, len(overview.Profiles))
+				for i, data := range overview.Profiles {
+					profile, err := readProfile(data)
+					if err != nil {
+						return resp, errInvalidMessage
+					}
+					overview.Overview.Profiles[i] = profile
+				}
+			}
+			wire.Response.Overview = &overview.Overview
+		}
+		return wire.Response, nil
 	}
 	return resp, errInvalidMessage
 }

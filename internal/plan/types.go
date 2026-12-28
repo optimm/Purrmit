@@ -29,15 +29,16 @@ type Action struct {
 }
 
 type Plan struct {
-	Schema   string
-	Service  string
-	Creator  string
-	Resource Resource
-	Roles    []Role
-	Actions  []Action
-	Duration time.Duration
-	Deadline time.Time
-	Cap      int
+	Schema      string
+	Service     string
+	Creator     string
+	Resource    Resource
+	Roles       []Role
+	Actions     []Action
+	Duration    time.Duration
+	Deadline    time.Time
+	Cap         int
+	ProfileName string `json:",omitempty"`
 }
 
 type Policy struct {

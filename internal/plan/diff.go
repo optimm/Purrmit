@@ -44,6 +44,9 @@ func permissionDiff(previous *Plan, current Plan) []string {
 
 func permissionEntries(p Plan) []string {
 	var entries []string
+	if p.ProfileName != "" {
+		entries = append(entries, "profile "+p.ProfileName)
+	}
 	for _, role := range p.Roles {
 		if IsHumanOnly(p) {
 			entries = append(entries, "direct human role "+role.ID)

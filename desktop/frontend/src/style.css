@@ -184,6 +184,19 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 10p
 
 fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
 .form-layout { display: grid; grid-template-columns: 2fr repeat(2, minmax(0, 1fr)); gap: 10px; }
+.profile-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.field-hint { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; }
+.request-profile { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.request-profile-hint { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; margin-top: 5px; }
+.text-button { padding: 0; color: var(--accent-dark); border: 0; background: none; font-size: 11px; text-decoration: underline; cursor: pointer; }
+.text-button:disabled { cursor: default; opacity: .55; }
+.profile-row { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.profile-row:first-child { padding-top: 0; }
+.profile-row-main { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.profile-row-main > div { flex: 1 1 200px; overflow-wrap: anywhere; }
+.profile-row-main p { margin-top: 3px; }
+.profile-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding: 10px; border-radius: 7px; background: var(--surface); }
+.profile-confirm p { flex: 1 1 200px; }
 label > .label { display: block; margin-bottom: 5px; }
 input:not([type="checkbox"]), select { width: 100%; min-height: 35px; border: 1px solid #dcdfea; border-radius: 6px; background: #fff; padding: 5px 7px; font-size: 12px; }
 input[readonly] { background: var(--surface); }

@@ -1,5 +1,5 @@
-import React from 'react';
-import { at, errorText, manageAppKey, minutesIn, scopeText, words, type AppConfig, type Grant, type KeyOperation, type Policy, type ReadResult } from './control';
+import React, { useState, type FormEvent } from 'react';
+import { at, errorText, manageAppKey, maxMinutesIn, minutesIn, permitsChecks, scopeText, words, type AccessProfile, type AppConfig, type Grant, type KeyOperation, type Policy, type ReadResult } from './control';
 import { Badge, Card, Empty, Heading, Icon, Note, Repo, Roles, Scope } from './ui';
 
 export type TransientRead = { id: string; value: ReadResult };
@@ -155,9 +155,95 @@ export function Vault({app, policy}: {app?: AppConfig; policy?: Policy}) {
   </>;
 }
 
-export function Profiles({policy}: {policy: Policy}) {
+const maxProfiles = 16;
+const credentialText = (credential: string) => credential === 'offline' ? 'Offline fixture' : `GitHub App ${credential}`;
+
+function ProfileForm({policy, credential, runtime, profiles, busy, create, cancel}: {
+  policy: Policy; credential: string; runtime: boolean; profiles: AccessProfile[]; busy: boolean;
+  create: (profile: AccessProfile) => Promise<boolean>; cancel: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [humanOnly, setHumanOnly] = useState(true);
+  const [checks, setChecks] = useState(false);
+  const maxMinutes = maxMinutesIn(policy);
+  const maxCap = policy.MaxCap;
+  const [minutes, setMinutes] = useState(String(Math.min(5, maxMinutes)));
+  const [cap, setCap] = useState(String(Math.min(4, maxCap)));
+  const canCheck = permitsChecks(policy, humanOnly);
+  const duplicate = profiles.some(profile => profile.Name === name);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (await create({ Name: name, HumanOnly: humanOnly, Checks: checks && canCheck, Minutes: Number(minutes), Cap: Number(cap), Credential: credential })) cancel();
+  }
+  return <Card title="New access profile">
+    <form onSubmit={submit}>
+      <fieldset disabled={busy}>
+        <div className="form-layout">
+          <label className="form-resource"><span className="label">Profile name</span>
+            <input value={name} onChange={event => setName(event.target.value)} required maxLength={32} pattern="[a-z][a-z0-9\x2d]{0,31}" placeholder="pr-review" autoCapitalize="none" spellCheck={false} aria-describedby="profile-name-hint" aria-invalid={duplicate || undefined}/>
+            <small className="field-hint" id="profile-name-hint">{duplicate ? 'A profile with this name already exists.' : 'Start with a lowercase letter. Use up to 32 lowercase letters, digits or hyphens.'}</small>
+          </label>
+          <label><span className="label">Maximum lifetime (minutes)</span><input type="number" value={minutes} onChange={event => setMinutes(event.target.value)} required min={1} max={maxMinutes} step={1}/></label>
+          <label><span className="label">Shared request cap</span><input type="number" value={cap} onChange={event => setCap(event.target.value)} required min={1} max={maxCap} step={1}/></label>
+        </div>
+        <div className="profile-fields">
+          <label><span className="label">Access mode</span><select value={humanOnly ? 'human' : 'agent'} onChange={event => setHumanOnly(event.target.value === 'human')}>
+            <option value="human">Human only</option><option value="agent">Delegated workers</option>
+          </select></label>
+          <label><span className="label">Broker credential</span><input readOnly value={credentialText(credential)}/></label>
+        </div>
+        <div className="check-list">
+          <label className="check"><input type="checkbox" checked={checks && canCheck} disabled={!canCheck} onChange={event => setChecks(event.target.checked)}/><span><strong>Allow check results</strong><small>Read checks for the pull request’s pinned head.</small></span></label>
+          {!humanOnly && !runtime && <p className="small">Starting a worker session requires a runtime-enabled broker.</p>}
+        </div>
+        <div className="actions"><span className="spacer"/><button className="btn" type="button" onClick={cancel}>Cancel</button>
+          <button className="btn primary" type="submit" disabled={duplicate || profiles.length >= maxProfiles}>{busy ? 'Saving…' : 'Save profile'}</button>
+        </div>
+      </fieldset>
+    </form>
+  </Card>;
+}
+
+export function Profiles({policy, credential, runtime, profiles, busy, create, remove, request}: {
+  policy: Policy; credential: string; runtime: boolean; profiles: AccessProfile[]; busy: boolean;
+  create: (profile: AccessProfile) => Promise<boolean>; remove: (name: string) => Promise<boolean>; request: () => void;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [confirm, setConfirm] = useState('');
+  const limitReached = profiles.length >= maxProfiles;
+  async function deleteProfile(name: string) {
+    if (await remove(name)) setConfirm('');
+  }
   return <>
-    <Heading kicker="Delegation policy" title="Profiles">Inspect the maximum permissions available under the current broker policy.</Heading>
+    <Heading kicker="Request templates" title="Profiles" action={!creating && <button className="btn primary" disabled={busy || limitReached || !credential} onClick={() => setCreating(true)}><Icon name="plus"/>New profile</button>}>
+      Save access limits for requests made by the trusted workspace operator. Profiles use the broker’s existing credential and store no secrets or new identities.
+    </Heading>
+    {creating && <ProfileForm policy={policy} credential={credential} runtime={runtime} profiles={profiles} busy={busy} create={create} cancel={() => setCreating(false)}/>}
+    <Card title="Saved profiles" aside={<span className="small">{profiles.length} of {maxProfiles}</span>}>
+      {profiles.length === 0 ? <p className="sub">Create a profile to reuse limits for a human read or a worker session.</p> : <>
+        <div className="profile-list">
+          {profiles.map(profile => <div className="profile-row" key={profile.Name}>
+            <div className="profile-row-main">
+              <div><strong>{profile.Name}</strong>
+                <p className="small">{profile.Checks ? 'Pull request and check results' : 'Pull request read'} · {credentialText(profile.Credential)}</p>
+                <p className="small">Up to {profile.Minutes} min · {profile.Cap} upstream requests</p>
+              </div>
+              <Badge tone={profile.HumanOnly ? 'neutral' : 'amber'}>{profile.HumanOnly ? 'Human only' : 'Delegated workers'}</Badge>
+              <button className="btn danger" type="button" aria-label={`Delete profile ${profile.Name}`} aria-expanded={confirm === profile.Name} disabled={busy} onClick={() => setConfirm(profile.Name)}>Delete…</button>
+            </div>
+            {confirm === profile.Name && <div className="profile-confirm">
+              <p className="small">Delete <strong>{profile.Name}</strong> from future requests? Pending previews and issued grants will still apply.</p>
+              <button className="btn" type="button" disabled={busy} onClick={() => setConfirm('')}>Cancel</button>
+              <button className="btn danger" type="button" disabled={busy} onClick={() => void deleteProfile(profile.Name)}>{busy ? 'Deleting…' : 'Delete profile'}</button>
+            </div>}
+          </div>)}
+        </div>
+        <div className="actions">
+          <span className="small">{limitReached ? 'The workspace has reached its profile limit.' : 'Choose a profile when creating a request preview.'}</span>
+          <span className="spacer"/><button className="btn" type="button" disabled={busy} onClick={request}>New request</button>
+        </div>
+      </>}
+    </Card>
     <Card title="Worker roles" aside={<span className="small">Policy ceilings</span>}><Roles roles={policy.Roles ?? []}/></Card>
     <Card title="Human policy" aside={<span className="small">{policy.Human}</span>}>
       <div className="scope-grid">

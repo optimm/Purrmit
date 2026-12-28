@@ -252,6 +252,65 @@ func TestReadRequestAndHumanOnlyPreview(t *testing.T) {
 	}
 }
 
+func TestProfileSocketRoundTrip(t *testing.T) {
+	dir := testState(t)
+	profile := control.Profile{Name: "daily", HumanOnly: true, Minutes: 2, Cap: 1, Credential: "offline"}
+	requests := make(chan control.Request, 3)
+	startServer(t, dir, func(string) (func(control.Request) (control.Response, error), error) {
+		return func(req control.Request) (control.Response, error) {
+			requests <- req
+			return control.Response{Overview: &control.Overview{Profiles: []control.Profile{profile}, Credential: "offline"}}, nil
+		}, nil
+	}, systemPeerUID)
+	for _, want := range []control.Request{
+		{Op: control.OpCreateProfile, Profile: &profile},
+		{Op: control.OpPreview, Repo: "acme/widget", PR: 42, Duration: time.Minute, Cap: 1, HumanOnly: true, ProfileName: profile.Name},
+		{Op: control.OpDeleteProfile, ProfileName: profile.Name},
+	} {
+		reply, err := Call(context.Background(), dir, want)
+		if err != nil || reply.Overview == nil || reply.Overview.Credential != "offline" ||
+			len(reply.Overview.Profiles) != 1 || reply.Overview.Profiles[0] != profile {
+			t.Fatalf("profile response for %q = %+v, error = %v", want.Op, reply, err)
+		}
+		got := <-requests
+		if want.Profile != nil {
+			if got.Profile == nil || *got.Profile != *want.Profile {
+				t.Fatalf("profile request = %+v, want %+v", got.Profile, want.Profile)
+			}
+			got.Profile = want.Profile
+		}
+		if got != want {
+			t.Fatalf("request = %+v, want %+v", got, want)
+		}
+	}
+}
+
+func TestInvalidProfileShapes(t *testing.T) {
+	for name, data := range map[string]string{
+		"unexpected key": `{"Name":"daily","HumanOnly":true,"Checks":false,"Minutes":2,"Cap":1,"Role":"reader"}`,
+		"extra key":      `{"Name":"daily","HumanOnly":true,"Checks":false,"Minutes":2,"Cap":1,"Credential":"offline","Role":"reader"}`,
+		"duplicate key":  `{"Name":"daily","HumanOnly":true,"Checks":false,"Minutes":2,"Cap":1,"\u0043ap":5,"Credential":"offline"}`,
+		"incorrect case": `{"Name":"daily","HumanOnly":true,"checks":false,"Minutes":2,"Cap":1,"Credential":"offline"}`,
+		"missing key":    `{"Name":"daily","HumanOnly":true,"Minutes":2,"Cap":1,"Credential":"offline"}`,
+		"null boolean":   `{"Name":"daily","HumanOnly":true,"Checks":null,"Minutes":2,"Cap":1,"Credential":"offline"}`,
+		"null integer":   `{"Name":"daily","HumanOnly":true,"Checks":false,"Minutes":2,"Cap":null,"Credential":"offline"}`,
+		"wrong type":     `{"Name":"daily","HumanOnly":true,"Checks":false,"Minutes":2,"Cap":"1","Credential":"offline"}`,
+		"null profile":   `null`,
+		"array profile":  `[]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			request := `{"op":"create_profile","profile":` + data + `}`
+			if _, err := readRequest(strings.NewReader(request)); err != errInvalidMessage {
+				t.Errorf("malformed profile request: %v", err)
+			}
+			response := `{"response":{"overview":{"Profiles":[` + data + `]}}}`
+			if _, err := readResponse(strings.NewReader(response)); err != errInvalidMessage {
+				t.Errorf("malformed overview profile: %v", err)
+			}
+		})
+	}
+}
+
 func TestReadAllowsConcurrentRevokeAndDrainsOnShutdown(t *testing.T) {
 	dir := testState(t)
 	acceptedRead := make(chan struct{})
@@ -364,6 +423,12 @@ func TestInvalidRequestsNeverReachHandler(t *testing.T) {
 		"read without ID":        `{"op":"read"}`,
 		"read with mode":         `{"op":"read","grant_id":"grant-1","human_only":false}`,
 		"invalid mode":           `{"op":"preview","repo":"acme/widget","pr":42,"duration":10000,"cap":4,"human_only":"true"}`,
+		"empty preview profile":  `{"op":"preview","repo":"acme/widget","pr":42,"duration":10000,"cap":4,"profile_name":""}`,
+		"null preview profile":   `{"op":"preview","repo":"acme/widget","pr":42,"duration":10000,"cap":4,"profile_name":null}`,
+		"missing preview limits": `{"op":"preview","profile_name":"daily"}`,
+		"missing create profile": `{"op":"create_profile"}`,
+		"missing delete profile": `{"op":"delete_profile"}`,
+		"extra delete arguments": `{"op":"delete_profile","profile_name":"daily","checks":false}`,
 		"duplicate key":          `{"op":"reject","version":7,"\u0076ersion":0,"digest":"digest"}`,
 		"wrong case":             `{"OP":"reject","version":7,"digest":"digest"}`,
 		"missing field":          `{"op":"reject","version":7}`,
