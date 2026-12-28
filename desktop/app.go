@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"agent-security/internal/control"
+	"agent-security/internal/transport"
+)
+
+var (
+	errBrokerUnavailable = errors.New("could not reach the local broker. Start it with the same state directory")
+	errInvalidPreview    = errors.New("duration or request cap is outside the broker policy")
+)
+
+// App exposes the desktop review actions for one state directory.
+type App struct {
+	state string
+}
+
+func desktopState(args []string) (string, error) {
+	flags := flag.NewFlagSet("agent-security-desktop", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	state := flags.String("state", "", "broker state directory")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return "", errors.New("expected --state DIR")
+	}
+	if *state == "" {
+		if flags.NFlag() != 0 {
+			return "", errors.New("expected a nonempty state directory")
+		}
+		home, err := os.UserHomeDir()
+		if err != nil || !filepath.IsAbs(home) {
+			return "", errors.New("home directory is unavailable. Pass --state DIR")
+		}
+		*state = filepath.Join(home, ".agent-security")
+	}
+	dir, err := filepath.Abs(*state)
+	if err != nil {
+		return "", errors.New("could not resolve the state directory")
+	}
+	return dir, nil
+}
+
+func (a *App) Overview() (string, error) {
+	return a.call(control.Request{Op: control.OpOverview})
+}
+
+func (a *App) Preview(checks, humanOnly bool, minutes, cap int) (string, error) {
+	resp, err := a.request(control.Request{Op: control.OpOverview})
+	if err != nil {
+		return "", err
+	}
+	if resp.Overview == nil {
+		return "", errors.New("the local broker did not return its policy")
+	}
+	policy := resp.Overview.Policy
+	if minutes < 1 || int64(minutes) > int64(policy.MaxDuration/time.Minute) || cap < 1 || cap > policy.MaxCap {
+		return "", errInvalidPreview
+	}
+	return a.call(control.Request{
+		Op: control.OpPreview, Repo: policy.Resource.Repo, PR: policy.Resource.PR,
+		Duration: time.Duration(minutes) * time.Minute, Cap: cap, Checks: checks, HumanOnly: humanOnly,
+	})
+}
+
+func (a *App) Approve(version int, digest string) (string, error) {
+	return a.call(control.Request{Op: control.OpApprove, Version: version, Digest: digest})
+}
+
+func (a *App) Reject(version int, digest string) (string, error) {
+	return a.call(control.Request{Op: control.OpReject, Version: version, Digest: digest})
+}
+
+func (a *App) Run(grant string) (string, error) {
+	return a.call(control.Request{Op: control.OpRun, GrantID: grant})
+}
+
+func (a *App) Read(grant string) (string, error) {
+	return a.call(control.Request{Op: control.OpRead, GrantID: grant})
+}
+
+func (a *App) Revoke(grant string) (string, error) {
+	return a.call(control.Request{Op: control.OpRevoke, GrantID: grant})
+}
+
+func (a *App) call(req control.Request) (string, error) {
+	resp, err := a.request(req)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(resp)
+	if err != nil {
+		return "", errors.New("could not display the broker response")
+	}
+	return string(data), nil
+}
+
+func (a *App) request(req control.Request) (control.Response, error) {
+	resp, err := transport.Call(context.Background(), a.state, req)
+	if err == nil {
+		return resp, nil
+	}
+	if public := control.ErrorFromPublic(err.Error()); err == public {
+		return control.Response{}, public
+	}
+	return control.Response{}, errBrokerUnavailable
+}

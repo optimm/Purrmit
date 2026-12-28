@@ -1,0 +1,267 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Approvals } from './approvals';
+import { call, errorText, scopeText, type AppConfig, type Overview, type Preview } from './control';
+import { Badge, Empty, Icon } from './ui';
+import { Activity, Profiles, Sessions, Vault, type TransientRead } from './workspace';
+import './style.css';
+
+const views = {
+  approvals: { label: 'Approvals', section: 'Access' },
+  sessions: { label: 'Sessions', section: 'Access' },
+  vault: { label: 'Vault', section: 'Access' },
+  profiles: { label: 'Profiles', section: 'Oversight' },
+  activity: { label: 'Activity', section: 'Oversight' },
+} as const;
+type View = keyof typeof views;
+type Mutation = 'Preview' | 'Approve' | 'Reject' | 'Run' | 'Revoke';
+type Operation = { name: Mutation; id: string };
+type Workspace = { overview: Overview; app?: AppConfig };
+
+function activeGrant(overview: Overview, id: string) {
+  return (overview.Grants ?? []).some(({ Receipt }) => Receipt.RootGrantID === id
+    && Receipt.EndReason === 'active' && Date.parse(Receipt.ExpiresAt) > Date.now());
+}
+
+function App() {
+  const [view, setView] = useState<View>('approvals');
+  const currentView = useRef<View>('approvals');
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [connectionError, setConnectionError] = useState('');
+  const [feedback, setFeedback] = useState<{message: string; error?: boolean} | null>(null);
+  const [connecting, setConnecting] = useState(true);
+  const [operation, setOperation] = useState<Operation | null>(null);
+  const lock = useRef(false);
+  const [open, setOpen] = useState(false);
+  const [selection, setSelection] = useState<{Version: number; Digest: string} | null>(null);
+  const [readID, setReadID] = useState<string | null>(null);
+  const reading = useRef<string | null>(null);
+  const [readResult, setReadResult] = useState<TransientRead | null>(null);
+  const readGeneration = useRef(0);
+  const snapshotGeneration = useRef(0);
+  const refreshInFlight = useRef(false);
+  const [clock, setClock] = useState(Date.now);
+  const viewport = useRef<HTMLDivElement>(null);
+
+  const clearRead = useCallback(() => {
+    readGeneration.current++;
+    setReadResult(null);
+  }, []);
+
+  const refresh = useCallback(async (manual = false): Promise<Overview | null> => {
+    const generation = ++snapshotGeneration.current;
+    refreshInFlight.current = true;
+    if (manual) setConnecting(true);
+    try {
+      const response = await call('Overview');
+      if (!response.overview) throw new Error('The broker did not return its workspace policy.');
+      if (generation !== snapshotGeneration.current) return null;
+      const overview = response.overview;
+      setWorkspace({ overview, app: response.github_app });
+      setSelection(previous => previous ?? overview.Pending?.[0] ?? null);
+      setReadResult(result => result && activeGrant(overview, result.id) ? result : null);
+      setConnectionError('');
+      return overview;
+    } catch (error) {
+      if (generation === snapshotGeneration.current) {
+        setWorkspace(null);
+        clearRead();
+        setConnectionError(errorText(error));
+      }
+      return null;
+    } finally {
+      if (generation === snapshotGeneration.current) {
+        refreshInFlight.current = false;
+        setConnecting(false);
+      }
+    }
+  }, [clearRead]);
+
+  const connected = !!workspace;
+  useEffect(() => { void refresh(true); }, [refresh]);
+  useEffect(() => {
+    if (!connected) return;
+    const timer = window.setInterval(() => { if (!lock.current && !refreshInFlight.current) void refresh(); }, 3000);
+    return () => window.clearInterval(timer);
+  }, [connected, refresh]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  function navigate(next: View) {
+    if (next === currentView.current) return;
+    clearRead();
+    setFeedback(null);
+    currentView.current = next;
+    setView(next);
+    viewport.current?.scrollTo(0, 0);
+  }
+
+  async function mutate(name: Mutation, id: string, perform: () => Promise<string>) {
+    if (lock.current) return;
+    lock.current = true;
+    setOperation({ name, id });
+    setFeedback(null);
+    try {
+      setFeedback({ message: await perform() });
+    } catch (error) {
+      setFeedback({ message: errorText(error), error: true });
+    } finally {
+      await refresh();
+      lock.current = false;
+      setOperation(null);
+    }
+  }
+
+  function create(checks: boolean, humanOnly: boolean, minutes: number, cap: number) {
+    void mutate('Preview', '', async () => {
+      const response = await call('Preview', checks, humanOnly, minutes, cap);
+      if (!response.preview) throw new Error('The broker did not return a request preview.');
+      setSelection(response.preview);
+      setOpen(false);
+      return `Request ${response.preview.Version} is ready for review.`;
+    });
+  }
+
+  function decide(decision: 'Approve' | 'Reject', preview: Preview) {
+    void mutate(decision, '', async () => {
+      const response = await call(decision, preview.Version, preview.Digest);
+      if (decision === 'Approve' && response.receipt) {
+        setOpen(false);
+        navigate('sessions');
+        return `Request ${response.receipt.Version} approved. The session is ready to start.`;
+      }
+      if (decision === 'Reject' && response.rejected === preview.Version) {
+        return `Request ${response.rejected} rejected.`;
+      }
+      throw new Error('The broker did not confirm the decision.');
+    });
+  }
+
+  async function read(id: string) {
+    if (reading.current || lock.current) return;
+    clearRead();
+    const generation = readGeneration.current;
+    reading.current = id;
+    setReadID(id);
+    setFeedback(null);
+    try {
+      const response = await call('Read', id);
+      const snapshot = await refresh();
+      if (readGeneration.current === generation && currentView.current === 'sessions') {
+        if (response.read && response.receipt?.EndReason === 'active' && snapshot && activeGrant(snapshot, id)) {
+          setReadResult({ id, value: response.read });
+          setFeedback({ message: 'Read completed.' });
+        } else if (snapshot) {
+          setFeedback({ message: 'The broker released no data. Review the session receipt in Activity.', error: true });
+        }
+      }
+    } catch (error) {
+      if (readGeneration.current === generation) setFeedback({ message: errorText(error), error: true });
+      await refresh();
+    } finally {
+      reading.current = null;
+      setReadID(null);
+    }
+  }
+
+  function act(name: 'Run' | 'Read' | 'Revoke', id: string) {
+    if (name === 'Read') {
+      void read(id);
+      return;
+    }
+    if (name === 'Revoke') clearRead();
+    void mutate(name, id, async () => {
+      const response = await call(name, id);
+      if (name === 'Run' && response.run) return 'Worker run started.';
+      if (name === 'Revoke' && response.receipt?.EndReason === 'revoked') return 'Session revoked.';
+      throw new Error('The broker did not confirm the session action.');
+    });
+  }
+
+  const { overview, app } = workspace ?? {};
+  const pending = overview?.Pending ?? [];
+  const grants = overview?.Grants ?? [];
+  const selected = pending.find(preview => preview.Version === selection?.Version && preview.Digest === selection.Digest);
+  function select(version: number) {
+    const preview = pending.find(item => item.Version === version);
+    if (preview) setSelection(preview);
+  }
+  const sessionOperation = operation?.name === 'Run' || operation?.name === 'Revoke'
+    ? {name: operation.name, id: operation.id} : null;
+  const visibleRead = readResult && overview && activeGrant(overview, readResult.id) && clock < Date.parse(
+    grants.find(grant => grant.Receipt.RootGrantID === readResult.id)?.Receipt.ExpiresAt ?? ''
+  ) ? readResult : null;
+
+  function section(name: 'Access' | 'Oversight') {
+    return <div className="nav-group">
+      <div className="group-label">{name}</div>
+      {(Object.keys(views) as View[]).filter(key => views[key].section === name).map(key => <button
+        key={key} className={`nav ${view === key ? 'active' : ''}`} aria-label={views[key].label}
+        aria-current={view === key ? 'page' : undefined} onClick={() => navigate(key)}>
+        <Icon name={key}/><span className="nav-label">{views[key].label}</span>
+        {key === 'approvals' && pending.length > 0 && <span className="count">{pending.length}</span>}
+      </button>)}
+    </div>;
+  }
+
+  return <div className="app">
+    <aside className="sidebar">
+      <div className="workspace"><span className="brand-mark"><Icon name="star"/></span>
+        <div className="workspace-copy"><strong>Agent Security</strong><span>Access desk</span></div>
+      </div>
+      <nav aria-label="Workspace">{section('Access')}{section('Oversight')}</nav>
+      <div className="nav-footer">
+        <div className="userchip"><span className="avatar">{overview?.Policy.Human.slice(0, 2).toUpperCase() || 'AS'}</span>
+          <div><strong>{overview?.Policy.Human ?? 'Local workspace'}</strong>
+            <span>{overview ? 'Broker policy account' : 'Broker connection'}</span></div>
+        </div>
+      </div>
+    </aside>
+    <main className="content">
+      <header className="topline">
+        <span className="eyebrow">{views[view].section} <span aria-hidden="true">/</span> {views[view].label}</span>
+        <div className="top-actions">
+          <Badge tone={connected ? app ? 'green' : 'amber' : 'neutral'}>{connected ? app ? 'GitHub App' : 'Offline broker' : connecting ? 'Connecting' : 'Disconnected'}</Badge>
+          <button type="button" className="btn icon-button" aria-label="Refresh workspace" title="Refresh workspace" disabled={connecting || !!operation || !!readID} onClick={() => void refresh(true)}><Icon name="refresh"/></button>
+        </div>
+      </header>
+      <div className="view" ref={viewport}>
+        <div className="page">
+          {!overview ? connecting ? <Empty title="Connecting to the broker">Loading workspace policy and receipts.</Empty> :
+            <Empty title="Broker disconnected">
+              <p>{connectionError || 'The access desk could not load the broker.'}</p>
+              <p>From the repository root, start an offline broker in a terminal. Use the same state directory as the desktop.</p>
+              <pre className="command"><code>{'go build -o ./bin/agent-security ./cmd/agent-security\n./bin/agent-security serve --repo acme/widget --pr 42'}</code></pre>
+              <button className="btn primary" onClick={() => void refresh(true)}>Retry connection</button>
+            </Empty> : <>
+              {feedback && <div className={`feedback ${feedback.error ? 'error' : ''}`} role={feedback.error ? 'alert' : 'status'}>
+                <Icon name="info"/><span>{feedback.message}</span><button className="btn icon-button" aria-label="Dismiss message" onClick={() => setFeedback(null)}><Icon name="close"/></button>
+              </div>}
+              {view === 'approvals' && <Approvals policy={overview.Policy} pending={pending} selected={selected} select={select}
+                busy={!!operation} open={open} setOpen={setOpen} create={create} decide={decide}/>}
+              {view === 'sessions' && <Sessions grants={grants} runtime={overview.RuntimeEnabled} operation={sessionOperation}
+                read={visibleRead} readID={readID} dismiss={clearRead} act={act} activity={() => navigate('activity')}
+                review={version => {
+                  if (!pending.some(preview => preview.Version === version)) {
+                    setFeedback({ message: `Request ${version} is no longer pending.`, error: true });
+                    return;
+                  }
+                  select(version);
+                  navigate('approvals');
+                }}/>}
+              {view === 'vault' && <Vault app={app} policy={overview.Policy}/>}
+              {view === 'profiles' && <Profiles policy={overview.Policy}/>}
+              {view === 'activity' && <Activity grants={grants}/>}
+              {overview.More && (view === 'approvals' || view === 'sessions' || view === 'activity') &&
+                <p className="small more">The broker returned a limited set of recent records for {scopeText(overview.Policy.Resource)}.</p>}
+            </>}
+        </div>
+      </div>
+    </main>
+  </div>;
+}
+
+const target = document.getElementById('root');
+if (target) createRoot(target).render(<App/>);

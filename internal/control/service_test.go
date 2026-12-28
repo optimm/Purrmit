@@ -89,6 +89,10 @@ func TestGitHubAppStateBinding(t *testing.T) {
 	if approval.GitHubApp == nil || *approval.GitHubApp != app {
 		t.Fatalf("approval mode = %+v, want %+v", approval.GitHubApp, app)
 	}
+	overview := send(t, live, Request{Op: OpOverview})
+	if overview.Overview == nil || overview.GitHubApp == nil || *overview.GitHubApp != app {
+		t.Fatalf("overview mode = %+v, want %+v", overview.GitHubApp, app)
+	}
 	if _, err := New(liveDir, human, resource, clockTime); err != errHistoryMode {
 		t.Fatalf("offline mode reopened live approvals: %v", err)
 	}

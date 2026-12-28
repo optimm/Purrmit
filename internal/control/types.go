@@ -11,13 +11,14 @@ import (
 )
 
 const (
-	OpPreview = "preview"
-	OpApprove = "approve"
-	OpReject  = "reject"
-	OpRun     = "run"
-	OpRead    = "read"
-	OpRevoke  = "revoke"
-	OpReceipt = "receipt"
+	OpPreview  = "preview"
+	OpApprove  = "approve"
+	OpReject   = "reject"
+	OpRun      = "run"
+	OpRead     = "read"
+	OpRevoke   = "revoke"
+	OpReceipt  = "receipt"
+	OpOverview = "overview"
 )
 
 type Request struct {
@@ -40,6 +41,23 @@ type Response struct {
 	Run       *RunStatus        `json:"run,omitempty"`
 	Read      *HumanRead        `json:"read,omitempty"`
 	GitHubApp *github.AppConfig `json:"github_app,omitempty"`
+	Overview  *Overview         `json:"overview,omitempty"`
+}
+
+// Overview is the current policy and a bounded window of human control records.
+type Overview struct {
+	Policy         plan.Policy
+	Pending        []plan.Preview
+	Grants         []GrantSummary
+	RuntimeEnabled bool
+	More           bool // Additional proposals, grants, or audit calls were omitted.
+}
+
+// GrantSummary describes a grant and its run state without upstream data.
+type GrantSummary struct {
+	Receipt   ledger.Receipt
+	HumanOnly bool
+	Run       *RunStatus
 }
 
 type HumanRead struct {

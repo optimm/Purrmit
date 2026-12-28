@@ -73,29 +73,38 @@ func (s *Service) verifyLatestGrant() error {
 
 func (s *Service) grant(req Request) (Response, error) {
 	version := grantVersion(req.GrantID)
-	receipt, err := s.readGrant(version, req.Op == OpRevoke)
+	summary, err := s.readGrant(version, req.Op == OpRevoke)
 	if err != nil {
 		if err != errGrant {
 			s.blocked = true
 		}
 		return Response{}, errGrant
 	}
-	return Response{Receipt: &receipt, Run: s.runStatus(version, receipt.RuntimeUsed)}, nil
+	return Response{Receipt: &summary.Receipt, Run: summary.Run}, nil
 }
 
-func (s *Service) readGrant(version int, revoke bool) (receipt ledger.Receipt, err error) {
+func (s *Service) readGrant(version int, revoke bool) (summary GrantSummary, err error) {
+	var b *broker.Broker
 	if s.job != nil && s.job.version == version {
 		if revoke {
 			defer s.job.cancel()
 		}
-		return s.readOrRevoke(s.job.broker, revoke)
+		b, summary.HumanOnly = s.job.broker, s.job.humanOnly
+	} else {
+		store, approved, openErr := s.openVerifiedGrant(version)
+		if openErr != nil {
+			return GrantSummary{}, openErr
+		}
+		defer func() { err = errors.Join(err, store.Close()) }()
+		b, summary.HumanOnly = s.newBroker(store), plan.IsHumanOnly(approved)
 	}
-	store, _, err := s.openVerifiedGrant(version)
+	receipt, err := s.readOrRevoke(b, revoke)
 	if err != nil {
-		return ledger.Receipt{}, err
+		return GrantSummary{}, err
 	}
-	defer func() { err = errors.Join(err, store.Close()) }()
-	return s.readOrRevoke(s.newBroker(store), revoke)
+	summary.Receipt = receipt
+	summary.Run = s.runStatus(version, receipt.RuntimeUsed)
+	return summary, nil
 }
 
 func (s *Service) readOrRevoke(b *broker.Broker, revoke bool) (ledger.Receipt, error) {

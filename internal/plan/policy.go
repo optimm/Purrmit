@@ -20,6 +20,15 @@ var (
 	humanIdentity  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]*$`)
 )
 
+// Clone returns a copy with independent permission slices.
+func (p Policy) Clone() Policy {
+	p.HumanPerform = copyNames(p.HumanPerform)
+	p.HumanDelegate = copyNames(p.HumanDelegate)
+	p.Roles = cloneRoles(p.Roles)
+	p.Actions = cloneActions(p.Actions)
+	return p
+}
+
 // Validate checks that every permission in an exact plan still fits policy.
 // Callers handling an active grant must also check its deadline.
 func Validate(p Plan, policy Policy) error {

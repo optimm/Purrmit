@@ -92,6 +92,8 @@ func readRequest(r io.Reader) (control.Request, error) {
 		allowed["digest"] = &req.Digest
 	case control.OpRun, control.OpRead, control.OpRevoke, control.OpReceipt:
 		allowed["grant_id"] = &req.GrantID
+	case control.OpOverview:
+		// Overview takes no arguments.
 	default:
 		return req, errInvalidMessage
 	}

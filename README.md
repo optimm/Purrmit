@@ -88,6 +88,37 @@ agent-security receipt show grant-1
 
 Use `grant read` for human-only grants and `grant run` for grants with worker roles. A read uses the broker's GitHub adapter and starts no worker. It waits for the result and prints the receipt and the plan's allowed fields. Reading with checks uses at least two upstream requests, and each additional page or retry counts against the approved cap. If the read fails, the command exits with an error and the receipt records the attempts. Each grant starts one read, even if the read fails. Use a fresh preview and approval to repeat it. You can revoke a grant from a separate terminal while its read is in progress.
 
+## Use the macOS Access desk
+
+Install Go 1.26 or later, Node.js 22.12 or later, and the Xcode Command Line Tools. From the repository root, build the CLI broker and the desktop app.
+
+```sh
+go build -o ./bin/agent-security ./cmd/agent-security
+./desktop/build-macos.sh
+```
+
+Start the offline broker in a terminal, and leave it running while you review access.
+
+```sh
+./bin/agent-security serve --repo acme/widget --pr 42
+```
+
+In a second terminal, open the Access desk.
+
+```sh
+open './desktop/build/Agent Security.app'
+```
+
+The desk shows the broker's configured repository and pull request. Preview the read access, review the plan and digest, then approve or reject it. Use a human-only grant to read the approved fields directly. Use a worker grant with a [runtime-enabled broker](#run-the-docker-isolation-and-mcp-probe) to start the worker probe. You can review receipts and revoke grants from the desk.
+
+Both processes default to `~/.agent-security`. If the broker was started with `--state DIR`, use the same directory when launching the desk. Quit the desk before relaunching with new arguments.
+
+```sh
+open './desktop/build/Agent Security.app' --args --state "$HOME/.agent-security-pr43"
+```
+
+Run the desktop bridge tests with `(cd desktop && go test ./...)`.
+
 ## Run the Docker isolation and MCP probe
 
 Use a local Linux Docker engine, including Docker Desktop's Linux engine on macOS. Build the host CLI as above. This caches the Go dependencies for the offline worker build. Set `docker_socket` to that engine's absolute Unix socket path and set `worker_arch` to `arm64` or `amd64` to match the engine.

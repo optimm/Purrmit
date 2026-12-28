@@ -1,0 +1,67 @@
+type List<T> = T[] | null;
+export type Resource = { Repo: string; PR: number };
+export type Role = { ID: string; Parent: string; Perform: List<string>; Delegate: List<string> };
+export type Action = { Name: string; Version: string; Fields: List<string> };
+export type Policy = {
+  Human: string; Resource: Resource; HumanPerform: List<string>; HumanDelegate: List<string>;
+  Roles: List<Role>; Actions: List<Action>; MaxDuration: number; MaxCap: number;
+};
+type Plan = {
+  Schema: string; Service: string; Creator: string; Resource: Resource;
+  Roles: List<Role>; Actions: List<Action>; Duration: number; Deadline: string; Cap: number;
+};
+export type Preview = { Version: number; Digest: string; Plan: Plan; Diff: List<string> };
+type VersionRef = { Version: number; Digest: string };
+type Attempt = { Page: number; Outcome: string; Reason: string; ReservedAt: string; FinishedAt: string };
+type Call = {
+  ActorID: string; Action: string; Decision: string; Reason: string; Attempts: List<Attempt>;
+  FinishedAt: string; Suppressed: boolean; Replay: boolean;
+};
+export type Receipt = {
+  Version: number; Digest: string; Baseline: VersionRef; RootGrantID: string; Approver: string;
+  ApprovedAt: string; Resource: Resource; Pin: string; Used: number; Cap: number;
+  ExpiresAt: string; EndTime: string; EndReason: string; Calls: List<Call>;
+};
+export type ReadResult = {
+  pr: { title?: string; draft?: boolean; head?: string } | null;
+  checks?: { name?: string; status?: string }[] | null;
+};
+type RunStatus = { state: string; roles: List<string>; reason?: string; preview?: Preview };
+export type Grant = { Receipt: Receipt; HumanOnly: boolean; Run?: RunStatus | null };
+export type Overview = { Policy: Policy; Pending: List<Preview>; Grants: List<Grant>; RuntimeEnabled: boolean; More: boolean };
+export type AppConfig = { AppID: number; InstallationID: number; RepositoryID: number };
+type Response = {
+  overview?: Overview; github_app?: AppConfig; preview?: Preview; receipt?: Receipt;
+  rejected?: number; run?: RunStatus; read?: ReadResult;
+};
+type Bridge = {
+  Overview: () => Promise<string>;
+  Preview: (checks: boolean, humanOnly: boolean, minutes: number, cap: number) => Promise<string>;
+  Approve: (version: number, digest: string) => Promise<string>;
+  Reject: (version: number, digest: string) => Promise<string>;
+  Run: (grantID: string) => Promise<string>;
+  Read: (grantID: string) => Promise<string>;
+  Revoke: (grantID: string) => Promise<string>;
+};
+declare global {
+  interface Window { go?: { main?: { App?: Bridge } } }
+}
+
+export async function call<K extends keyof Bridge>(method: K, ...args: Parameters<Bridge[K]>): Promise<Response> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.[method]) throw new Error('Open Agent Security in its native desktop window.');
+  // The method name and its arguments are tied by the generic signature above.
+  const invoke = bridge[method] as (...values: Parameters<Bridge[K]>) => Promise<string>;
+  return JSON.parse(await invoke.apply(bridge, args)) as Response;
+}
+
+export const minutesIn = (duration: number) => duration / 60_000_000_000;
+export const scopeText = (resource: Resource) => `${resource.Repo} · PR #${resource.PR}`;
+export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+export const at = (value: string) => new Date(value).getUTCFullYear() > 1
+  ? new Date(value).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC')
+  : '—';
+export const words = (value: string) => {
+  const text = value.replaceAll('_', ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};

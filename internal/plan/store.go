@@ -99,18 +99,48 @@ func (s *Store) Preview(p Plan, policy Policy, now time.Time) (Preview, error) {
 		}
 	}
 	s.highWater = version
-	s.proposals[version] = &proposal{
+	candidate := &proposal{
 		ref:       VersionRef{Version: version, Digest: digest},
 		baseline:  baseline,
 		plan:      p,
 		createdAt: now.UTC(),
 	}
+	s.proposals[version] = candidate
+	return candidate.preview(previous), nil
+}
+
+func (p *proposal) preview(previous *Plan) Preview {
 	return Preview{
-		Version: version,
-		Digest:  digest,
-		Plan:    p.Clone(),
-		Diff:    permissionDiff(previous, p),
-	}, nil
+		Version: p.ref.Version,
+		Digest:  p.ref.Digest,
+		Plan:    p.plan.Clone(),
+		Diff:    permissionDiff(previous, p.plan),
+	}
+}
+
+// Pending returns up to limit live previews in descending version order.
+func (s *Store) Pending(current Policy, now time.Time, limit int) ([]Preview, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	versions := make([]int, 0, len(s.proposals))
+	for version, candidate := range s.proposals {
+		if _, err := s.pending(version, candidate.ref.Digest, current.Human, current, now); err == nil &&
+			Validate(candidate.plan, current) == nil && validateWindow(candidate.plan, now) == nil {
+			versions = append(versions, version)
+		}
+	}
+	slices.Sort(versions)
+	slices.Reverse(versions)
+	count := min(len(versions), max(limit, 0))
+	previews := make([]Preview, 0, count)
+	var previous *Plan
+	if s.lastApproved != nil {
+		previous = &s.lastApproved.plan
+	}
+	for _, version := range versions[:count] {
+		previews = append(previews, s.proposals[version].preview(previous))
+	}
+	return previews, count < len(versions)
 }
 
 // Approve accepts the exact live proposal reviewed by the verified human.
@@ -282,16 +312,26 @@ func canonicalPlan(p Plan) Plan {
 
 // Clone returns a copy with independent role and action slices.
 func (p Plan) Clone() Plan {
-	p.Roles = slices.Clone(p.Roles)
-	for i := range p.Roles {
-		p.Roles[i].Perform = copyNames(p.Roles[i].Perform)
-		p.Roles[i].Delegate = copyNames(p.Roles[i].Delegate)
-	}
-	p.Actions = slices.Clone(p.Actions)
-	for i := range p.Actions {
-		p.Actions[i].Fields = copyNames(p.Actions[i].Fields)
-	}
+	p.Roles = cloneRoles(p.Roles)
+	p.Actions = cloneActions(p.Actions)
 	return p
+}
+
+func cloneRoles(roles []Role) []Role {
+	roles = slices.Clone(roles)
+	for i := range roles {
+		roles[i].Perform = copyNames(roles[i].Perform)
+		roles[i].Delegate = copyNames(roles[i].Delegate)
+	}
+	return roles
+}
+
+func cloneActions(actions []Action) []Action {
+	actions = slices.Clone(actions)
+	for i := range actions {
+		actions[i].Fields = copyNames(actions[i].Fields)
+	}
+	return actions
 }
 
 func copyNames(names []string) []string {

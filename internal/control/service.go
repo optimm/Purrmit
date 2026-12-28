@@ -137,6 +137,8 @@ func (s *Service) Handle(req Request) (response Response, err error) {
 		return s.grant(req)
 	case OpRun:
 		return s.startRun(req)
+	case OpOverview:
+		return s.overview()
 	default:
 		return Response{}, errInvalidRequest
 	}
@@ -152,6 +154,8 @@ func (r Request) valid() bool {
 			r.Version > 0 && validDigest(r.Digest)
 	case OpRun, OpRead, OpRevoke, OpReceipt:
 		return r == (Request{Op: r.Op, GrantID: r.GrantID}) && grantVersion(r.GrantID) > 0
+	case OpOverview:
+		return r == (Request{Op: OpOverview})
 	default:
 		return false
 	}

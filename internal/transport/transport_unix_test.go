@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agent-security/internal/control"
+	"agent-security/internal/plan"
 )
 
 var rejectRequest = control.Request{Op: control.OpReject, Version: 7, Digest: "digest"}
@@ -215,6 +216,30 @@ func TestRunRequestAllowsOnlyGrantID(t *testing.T) {
 	}
 }
 
+func TestOverviewRoundTrip(t *testing.T) {
+	dir := testState(t)
+	request := control.Request{Op: control.OpOverview}
+	startServer(t, dir, func(human string) (func(control.Request) (control.Response, error), error) {
+		return func(req control.Request) (control.Response, error) {
+			if req != request {
+				return control.Response{}, fmt.Errorf("unexpected request: %+v", req)
+			}
+			return control.Response{Overview: &control.Overview{Policy: plan.Policy{Human: human},
+				Pending: []plan.Preview{}, Grants: []control.GrantSummary{}, RuntimeEnabled: true}}, nil
+		}, nil
+	}, systemPeerUID)
+	resp, err := Call(context.Background(), dir, request)
+	if err != nil || resp.Overview == nil || resp.Overview.Policy.Human != fmt.Sprintf("uid-%d", os.Geteuid()) || !resp.Overview.RuntimeEnabled {
+		t.Fatalf("overview response = %+v, error = %v", resp, err)
+	}
+	if raw := rawCall(t, dir, `{"op":"overview"}`); !strings.Contains(raw, `"Pending":[],"Grants":[],"RuntimeEnabled":true,"More":false`) {
+		t.Fatalf("unexpected overview fields: %s", raw)
+	}
+	if _, err := readResponse(strings.NewReader(`{"response":{"overview":{"extra":true}}}`)); err != errInvalidMessage {
+		t.Fatalf("unknown overview response field accepted: %v", err)
+	}
+}
+
 func TestReadRequestAndHumanOnlyPreview(t *testing.T) {
 	want := control.Request{Op: control.OpRead, GrantID: "grant-1"}
 	req, err := readRequest(strings.NewReader(`{"op":"read","grant_id":"grant-1"}`))
@@ -325,23 +350,27 @@ func TestInvalidRequestsNeverReachHandler(t *testing.T) {
 		}, nil
 	}, systemPeerUID)
 	for name, data := range map[string]string{
-		"spoofed human":   `{"op":"reject","version":7,"digest":"digest","human":"uid-0"}`,
-		"unknown field":   `{"op":"reject","version":7,"digest":"digest","extra":1}`,
-		"wrong operation": `{"op":"reject","version":7,"digest":"digest","cap":0}`,
-		"run with role":   `{"op":"run","grant_id":"grant-1","role":"pr-reader"}`,
-		"run without ID":  `{"op":"run"}`,
-		"read with role":  `{"op":"read","grant_id":"grant-1","role":"pr-reader"}`,
-		"read with repo":  `{"op":"read","grant_id":"grant-1","repo":"acme/widget"}`,
-		"read without ID": `{"op":"read"}`,
-		"read with mode":  `{"op":"read","grant_id":"grant-1","human_only":false}`,
-		"invalid mode":    `{"op":"preview","repo":"acme/widget","pr":42,"duration":10000,"cap":4,"human_only":"true"}`,
-		"duplicate key":   `{"op":"reject","version":7,"\u0076ersion":0,"digest":"digest"}`,
-		"wrong case":      `{"OP":"reject","version":7,"digest":"digest"}`,
-		"missing field":   `{"op":"reject","version":7}`,
-		"null field":      `{"op":"reject","version":7,"digest":null}`,
-		"trailing object": `{"op":"reject","version":7,"digest":"digest"}{}`,
-		"unknown op":      `{"op":"other","version":7,"digest":"digest"}`,
-		"oversize":        strings.Repeat(" ", maxRequestBytes+1),
+		"spoofed human":          `{"op":"reject","version":7,"digest":"digest","human":"uid-0"}`,
+		"overview spoofed human": `{"op":"overview","human":"uid-0"}`,
+		"overview invalid cap":   `{"op":"overview","cap":0}`,
+		"overview invalid mode":  `{"op":"overview","human_only":false}`,
+		"overview invalid null":  `{"op":"overview","grant_id":null}`,
+		"unknown field":          `{"op":"reject","version":7,"digest":"digest","extra":1}`,
+		"wrong operation":        `{"op":"reject","version":7,"digest":"digest","cap":0}`,
+		"run with role":          `{"op":"run","grant_id":"grant-1","role":"pr-reader"}`,
+		"run without ID":         `{"op":"run"}`,
+		"read with role":         `{"op":"read","grant_id":"grant-1","role":"pr-reader"}`,
+		"read with repo":         `{"op":"read","grant_id":"grant-1","repo":"acme/widget"}`,
+		"read without ID":        `{"op":"read"}`,
+		"read with mode":         `{"op":"read","grant_id":"grant-1","human_only":false}`,
+		"invalid mode":           `{"op":"preview","repo":"acme/widget","pr":42,"duration":10000,"cap":4,"human_only":"true"}`,
+		"duplicate key":          `{"op":"reject","version":7,"\u0076ersion":0,"digest":"digest"}`,
+		"wrong case":             `{"OP":"reject","version":7,"digest":"digest"}`,
+		"missing field":          `{"op":"reject","version":7}`,
+		"null field":             `{"op":"reject","version":7,"digest":null}`,
+		"trailing object":        `{"op":"reject","version":7,"digest":"digest"}{}`,
+		"unknown op":             `{"op":"other","version":7,"digest":"digest"}`,
+		"oversize":               strings.Repeat(" ", maxRequestBytes+1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := rawCall(t, dir, data); got != `{"error":"control request failed"}` {
@@ -365,7 +394,7 @@ func TestPeerUIDMismatchOnBothEnds(t *testing.T) {
 				return testHandle(req)
 			}, nil
 		}, wrongUID)
-		for _, req := range []control.Request{rejectRequest, {Op: control.OpRead, GrantID: "grant-1"}} {
+		for _, req := range []control.Request{rejectRequest, {Op: control.OpRead, GrantID: "grant-1"}, {Op: control.OpOverview}} {
 			if _, err := Call(context.Background(), dir, req); err == nil {
 				t.Errorf("server accepted %q from an unverified client", req.Op)
 			}

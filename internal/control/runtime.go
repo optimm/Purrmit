@@ -36,12 +36,13 @@ type Runner interface {
 }
 
 type runtimeJob struct {
-	version int
-	ctx     context.Context
-	cancel  context.CancelFunc
-	done    chan struct{}
-	store   *sqlite.Store
-	broker  *broker.Broker
+	version   int
+	humanOnly bool
+	ctx       context.Context
+	cancel    context.CancelFunc
+	done      chan struct{}
+	store     *sqlite.Store
+	broker    *broker.Broker
 }
 
 type runtimeStart struct {
@@ -147,7 +148,7 @@ func (s *Service) startJob(parent context.Context, req Request) (*runtimeStart, 
 	}
 	receipt.RuntimeUsed = true
 	keepOpen = true
-	job := &runtimeJob{version: version, ctx: ctx, cancel: cancel, done: make(chan struct{}), store: store, broker: b}
+	job := &runtimeJob{version: version, humanOnly: humanOnly, ctx: ctx, cancel: cancel, done: make(chan struct{}), store: store, broker: b}
 	s.job = job
 	return &runtimeStart{job: job, approved: approved, session: session, receipt: receipt}, nil
 }
