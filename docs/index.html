@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Review and limit an agent’s access to a GitHub pull request. Try Agent Security’s offline demo.">
+<title>Agent Security — Scoped access for GitHub pull requests</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317233f'/%3E%3Cpath d='M16 5 25 9v7c0 5-4 8-9 11-5-3-9-6-9-11V9Z' fill='none' stroke='%239cf5cf' stroke-width='2'/%3E%3Cpath d='m11 16 4 4 6-7' fill='none' stroke='%239cf5cf' stroke-width='2'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light;
+  --paper: #f2f4f1;
+  --grid: #dce4df;
+  --rule: #c6d1cb;
+  --ink: #17233f;
+  --muted: #4d5c70;
+  --indigo: #4939cc;
+  --mint: #9cf5cf;
+  --navy: #111c36;
+  --pale: #f0f3ff;
+  --dim: #abb9d6;
+  --line: #344363;
+  --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+a { color: inherit; text-underline-offset: .25em; }
+a:hover { color: var(--indigo); }
+:focus-visible { outline: 3px solid #7461ff; outline-offset: 4px; }
+button { font: inherit; cursor: pointer; }
+button:disabled { cursor: default; opacity: .55; }
+[hidden] { display: none !important; }
+.wrap { width: min(1152px, calc(100% - 48px)); margin-inline: auto; }
+.top, .footer-inner { display: flex; justify-content: space-between; align-items: center; gap: 1rem 2rem; flex-wrap: wrap; }
+.top { min-height: 76px; padding-block: 12px; }
+.brand { display: inline-flex; gap: .7rem; align-items: center; font-weight: 750; letter-spacing: -.035em; text-decoration: none; font-size: 1.2rem; }
+.brand svg { width: 34px; height: 34px; }
+nav { display: flex; flex-wrap: wrap; gap: .5rem 1.65rem; font-size: .91rem; }
+nav a { text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+.hero {
+  border-block: 1px solid var(--rule);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.hero-inner { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1fr); gap: clamp(26px, 5vw, 76px); align-items: center; padding-block: clamp(40px, 7vw, 90px); }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(3rem, 5.95vw, 5.35rem); line-height: .99; letter-spacing: -.045em; word-spacing: .02em; font-weight: 800; }
+h1 span { color: var(--indigo); }
+h2 { font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -.06em; line-height: 1.03; }
+h3 { font-size: 1.16rem; line-height: 1.25; letter-spacing: -.03em; }
+.lede { max-width: 39ch; margin: 1.35rem 0 1.8rem; color: var(--muted); font-size: clamp(1.04rem, 1.65vw, 1.22rem); }
+.label, code, .console-meta, .limits, .copy, .caption { font-family: var(--mono); }
+.label { display: block; font-size: .73rem; font-weight: 700; letter-spacing: .085em; text-transform: uppercase; }
+.hero-copy > .label { color: var(--indigo); margin-bottom: .8rem; }
+.command { display: flex; align-items: center; width: fit-content; max-width: 100%; gap: .8rem; padding: .35rem; padding-left: .8rem; border: 1px solid var(--rule); border-radius: 7px; background: #fff; }
+.command code { font-size: .83rem; overflow-wrap: anywhere; }
+.copy { color: var(--pale); background: var(--indigo); border: 0; border-radius: 4px; min-height: 38px; padding: .35rem .7rem; font-size: .75rem; white-space: nowrap; }
+.copy:hover { background: #382ab1; }
+.caption { margin-top: .6rem; font-size: .73rem; color: var(--muted); }
+.console { overflow: hidden; border: 1px solid #243353; border-radius: 18px; background: var(--navy); color: var(--pale); box-shadow: 8px 10px 0 #d8d6f3, 0 18px 37px #15234420; }
+.console-top { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .35rem 1rem; padding: .9rem 1.2rem; border-bottom: 1px solid var(--line); color: var(--dim); }
+.sim { color: var(--mint); }
+.sim::before { content: ""; display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; margin-right: .45rem; vertical-align: .1em; }
+.console-art { display: block; width: 100%; height: auto; background: #141f3c; border-bottom: 1px solid var(--line); }
+.console-body { padding: 1.15rem 1.2rem 1.25rem; }
+.console-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .7rem; }
+.console h2 { font-size: clamp(1.4rem, 3.1vw, 2.1rem); letter-spacing: -.045em; }
+.console-meta { color: var(--dim); font-size: .75rem; }
+.limits { display: grid; grid-template-columns: 1.7fr 1fr 1fr; margin: 1rem 0; padding: .8rem 0; gap: .7rem; border-block: 1px solid var(--line); font-size: .78rem; }
+.limits dt { color: var(--dim); margin-bottom: .2rem; }
+.limits dd { margin: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.actions button { border: 1px solid #697999; border-radius: 5px; min-height: 44px; padding: .48rem .88rem; font-weight: 700; background: transparent; color: var(--pale); }
+.actions button:hover:enabled { background: #253451; }
+.actions .approve { color: var(--navy); background: var(--mint); border-color: var(--mint); }
+.actions .approve:hover:enabled { background: #cafbe5; }
+.receipt { min-height: 4.3rem; margin-top: .85rem; padding: .7rem .85rem; background: #1c2a4a; border-left: 3px solid #a598ff; }
+.receipt .label { color: var(--mint); }
+.receipt p { font-size: .83rem; color: var(--dim); }
+.section { padding-block: clamp(37px, 6vw, 74px); }
+.section h2 { margin-bottom: 1.4rem; }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; padding: 0; margin: 0; list-style: none; }
+.cards > * { padding: 1.15rem; background: #fafbf9; border: 1px solid var(--rule); border-top: 2px solid #887aea; border-radius: 0 0 6px 6px; }
+.cards p, .setup p { color: var(--muted); margin-top: .55rem; }
+#capabilities { border-block: 1px solid var(--rule); background: #e9eeeb; }
+.setup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.4rem 3rem; }
+.setup h2 { margin-bottom: .7rem; }
+pre { padding: .85rem 1rem; overflow-x: auto; background: var(--navy); color: var(--mint); border-radius: 6px; font-size: .82rem; }
+footer { border-top: 1px solid var(--rule); }
+.footer-inner { min-height: 70px; padding-block: 12px; font-size: .86rem; }
+@media (max-width: 760px) {
+  .hero-inner, .setup { grid-template-columns: minmax(0, 1fr); }
+  .hero-copy { max-width: 34rem; }
+  .cards { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 400px) {
+  .wrap { width: calc(100% - 32px); }
+  .console-top, .console-body { padding-inline: .8rem; }
+}
+</style>
+</head>
+<body id="top">
+<header class="top wrap">
+  <a class="brand" href="#top">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#17233f"/><path d="M16 5 25 9v7c0 5-4 8-9 11-5-3-9-6-9-11V9Zm-5 11 4 4 6-7" fill="none" stroke="#9cf5cf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    Agent Security
+  </a>
+  <nav aria-label="Main">
+    <a href="#how">How it works</a>
+    <a href="#capabilities">Capabilities</a>
+    <a href="#setup">Setup</a>
+  </nav>
+</header>
+<main>
+  <section class="hero" aria-labelledby="headline">
+    <div class="wrap hero-inner">
+      <div class="hero-copy">
+        <span class="label">Scoped GitHub access</span>
+        <h1 id="headline">Give agents access <span>without sharing keys.</span></h1>
+        <p class="lede">Approve read access to one GitHub pull request and its check results. Set a deadline and a shared request cap, and revoke access when the work is done.</p>
+        <div class="command">
+          <code id="demo-command">go run ./cmd/agent-security demo</code>
+          <button class="copy" type="button" id="copy" aria-label="Copy demo command" disabled>Copy</button>
+        </div>
+        <p class="caption" id="copy-status" aria-live="polite">Run from the repository root with Go 1.24+.</p>
+      </div>
+      <article class="console" aria-labelledby="sample">
+        <div class="console-top label"><span>Access desk / approval</span><span class="sim">Offline simulation</span></div>
+        <svg class="console-art" viewBox="0 0 560 164" aria-hidden="true">
+          <defs>
+            <pattern id="panel-grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#40527b" stroke-opacity=".52"/></pattern>
+            <linearGradient id="shield" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#5443cb"/><stop offset="1" stop-color="#25286b"/></linearGradient>
+          </defs>
+          <rect width="560" height="164" fill="url(#panel-grid)"/>
+          <g fill="none" stroke="#695ce5" stroke-width="1.5">
+            <path d="M69 51h77l30 29h64m-147 39h64l30-20h53m80-19h76l31-29h64m-171 48h62l30 20h55"/>
+            <path d="M258 20h44l52 34v56l-52 34h-44l-52-34V54Z" stroke-dasharray="4 5"/>
+          </g>
+          <g fill="#182345" stroke="#9cf5cf" stroke-width="1.5"><circle cx="69" cy="51" r="5"/><circle cx="93" cy="119" r="5"/><circle cx="491" cy="51" r="5"/><circle cx="467" cy="119" r="5"/></g>
+          <path d="M280 26c16 10 32 16 49 19v31c0 31-18 47-49 63-31-16-49-32-49-63V45c17-3 33-9 49-19Z" fill="url(#shield)" stroke="#a99fff" stroke-width="2"/>
+          <path d="M280 40c12 7 23 11 35 14v22c0 23-12 35-35 49-23-14-35-26-35-49V54c12-3 23-7 35-14Z" fill="none" stroke="#a99fff" stroke-opacity=".55"/>
+          <path d="m263 81 11 11 23-24" fill="none" stroke="#9cf5cf" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        <div class="console-body">
+          <div class="console-heading">
+            <h2 id="sample">acme/widget <span class="console-meta">PR #42</span></h2>
+            <span class="console-meta" id="request-state">Awaiting decision</span>
+          </div>
+          <dl class="limits">
+            <div><dt>Scope</dt><dd>PR and checks · read</dd></div>
+            <div><dt>Lifetime</dt><dd>5 minutes</dd></div>
+            <div><dt>Shared cap</dt><dd>4 requests</dd></div>
+          </dl>
+          <div class="actions">
+            <button class="approve" type="button" id="approve" disabled>Approve</button>
+            <button type="button" id="deny" disabled>Deny</button>
+            <button type="button" id="reset" hidden>Reset</button>
+          </div>
+          <div class="receipt" role="status" aria-atomic="true">
+            <span class="label" id="receipt-title">Sample receipt</span>
+            <p id="receipt-body">Choose a decision to preview its receipt. No live requests are made.</p>
+          </div>
+          <noscript><p>Enable JavaScript to try the sample decision.</p></noscript>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="section wrap" id="how">
+    <h2>How it works</h2>
+    <ol class="cards">
+      <li><h3>Preview the plan</h3><p>Review the roles, visible fields, deadline, request cap and changes to requested permissions.</p></li>
+      <li><h3>Decide on access</h3><p>Approve or deny the exact plan. The broker enforces the approved scope and counts data requests across workers.</p></li>
+      <li><h3>Review and revoke</h3><p>Inspect the receipt for decisions and request usage. Revoke the grant to stop further access.</p></li>
+    </ol>
+  </section>
+  <section class="section" id="capabilities">
+    <div class="wrap">
+      <h2>Controls in the Access desk</h2>
+      <div class="cards">
+        <article><h3>Vault</h3><p>Store and verify a GitHub App private key locally in macOS Keychain. Live access requires separate pilot setup.</p></article>
+        <article><h3>Profiles</h3><p>Save request templates for roles, check access, lifetime and request cap. Review the resulting plan each time.</p></article>
+        <article><h3>Receipts</h3><p>See approvals, decisions, shared usage and revocations. The ledger leaves out upstream response payloads.</p></article>
+      </div>
+    </div>
+  </section>
+  <section class="section wrap setup" id="setup" aria-label="Setup">
+    <div>
+      <h2>Run the demo</h2>
+      <p>With Go 1.24 or later, run from the repository root. The demo uses fake GitHub data and runs offline without credentials.</p>
+      <pre><code>go run ./cmd/agent-security demo</code></pre>
+      <p>Follow the pull request read, paginated checks, denied merge attempt and final receipt.</p>
+    </div>
+    <div>
+      <h2>Build for macOS</h2>
+      <p>Install Go 1.26+, Node.js 22.12+ and the Xcode Command Line Tools, then run from the repository root.</p>
+      <pre><code>./desktop/build-macos.sh
+open './desktop/build/Agent Security.app'</code></pre>
+      <p>Start an offline workspace in the desk. For live read access, see the opt-in macOS GitHub App pilot in the repository README.</p>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap footer-inner"><strong>Agent Security</strong><a href="#top">Back to top ↑</a></div></footer>
+<script>
+const byId = (id) => document.getElementById(id);
+const copy = byId('copy');
+const command = byId('demo-command');
+const approve = byId('approve');
+const deny = byId('deny');
+const reset = byId('reset');
+const receiptTitle = byId('receipt-title');
+const receiptBody = byId('receipt-body');
+const requestState = byId('request-state');
+copy.disabled = approve.disabled = deny.disabled = false;
+
+copy.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(command.textContent);
+    byId('copy-status').textContent = 'Demo command copied.';
+  } catch {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(command);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const copied = document.execCommand('copy');
+    if (copied) selection.removeAllRanges();
+    byId('copy-status').textContent = copied ? 'Demo command copied.' : 'Command selected. Press your copy shortcut.';
+  }
+});
+
+function decide(approved) {
+  requestState.textContent = approved ? 'Approved' : 'Denied';
+  receiptTitle.textContent = approved ? 'Sample receipt · Approved' : 'Sample receipt · Denied';
+  receiptBody.textContent = approved
+    ? 'Read access approved for 5 minutes. 0 of 4 shared requests used.'
+    : 'No access granted. No requests used.';
+  reset.hidden = false;
+  reset.focus();
+  approve.disabled = deny.disabled = true;
+}
+
+approve.addEventListener('click', () => decide(true));
+deny.addEventListener('click', () => decide(false));
+reset.addEventListener('click', () => {
+  requestState.textContent = 'Awaiting decision';
+  receiptTitle.textContent = 'Sample receipt';
+  receiptBody.textContent = 'Choose a decision to preview its receipt. No live requests are made.';
+  approve.disabled = deny.disabled = false;
+  approve.focus();
+  reset.hidden = true;
+});
+</script>
+</body>
+</html>
