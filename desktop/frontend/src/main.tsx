@@ -269,7 +269,7 @@ function App() {
     </aside>
     <main className="content">
       <header className="topline">
-        <span className="eyebrow">{!overview && setupAvailable ? 'Workspace setup' : <>{views[view].section} <span aria-hidden="true">/</span> {views[view].label}</>}</span>
+        <span className="eyebrow">{!overview && setupAvailable && view !== 'vault' ? 'Workspace setup' : <>{views[view].section} <span aria-hidden="true">/</span> {views[view].label}</>}</span>
         <div className="top-actions">
           <Badge tone={connected ? app ? 'green' : 'amber' : 'neutral'}>{connected ? app ? 'GitHub App' : managedOffline ? 'Offline workspace' : 'Offline broker' : connecting ? 'Connecting' : starting ? 'Starting' : 'Disconnected'}</Badge>
           <button type="button" className="btn icon-button" aria-label="Refresh workspace" title="Refresh workspace" disabled={connecting || starting || !!operation || !!readID} onClick={() => void refresh(true)}><Icon name="refresh"/></button>
@@ -277,7 +277,8 @@ function App() {
       </header>
       <div className="view" ref={viewport}>
         <div className="page">
-          {!overview ? connecting ? <Empty title="Connecting to the broker">Loading workspace policy and receipts.</Empty> :
+          <div hidden={view !== 'vault'}><Vault app={app} policy={overview?.Policy}/></div>
+          {view === 'vault' ? null : !overview ? connecting ? <Empty title="Connecting to the broker">Loading workspace policy and receipts.</Empty> :
             setupAvailable ? <WorkspaceSetup starting={starting} error={setupError} start={() => void startOffline()} retry={() => void refresh(true)}/> :
             <Empty title="Broker disconnected">
               <p>{connectionError || 'The access desk could not load the broker.'}</p>
@@ -301,7 +302,6 @@ function App() {
                   select(version);
                   navigate('approvals');
                 }}/>}
-              {view === 'vault' && <Vault app={app} policy={overview.Policy}/>}
               {view === 'profiles' && <Profiles policy={overview.Policy}/>}
               {view === 'activity' && <Activity grants={grants}/>}
               {overview.More && (view === 'approvals' || view === 'sessions' || view === 'activity') &&

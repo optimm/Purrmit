@@ -30,6 +30,9 @@ type App struct {
 	mu       sync.Mutex
 	selected string
 	owned    *offlineBroker
+
+	vaultMu sync.Mutex
+	vault   *vaultActions
 }
 
 func newApp(state string, defaultState bool) *App {

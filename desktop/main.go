@@ -15,9 +15,11 @@ import (
 	"log"
 	"os"
 
+	"agent-security/internal/github"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 //go:embed frontend/dist
@@ -43,9 +45,36 @@ func main() {
 		AssetServer: &assetserver.Options{Assets: web},
 		DragAndDrop: &options.DragAndDrop{DisableWebViewDrop: true},
 		Bind:        []interface{}{app},
+		OnStartup:   app.startVault,
 		OnShutdown:  func(context.Context) { app.close() },
 	}); err != nil {
 		app.close()
 		log.Fatal("could not open the Agent Security window")
+	}
+}
+
+func (a *App) startVault(ctx context.Context) {
+	const cancel = "Cancel"
+	a.vaultMu.Lock()
+	defer a.vaultMu.Unlock()
+	a.vault = &vaultActions{
+		chooseFile: func(title string) (string, error) {
+			return runtime.OpenFileDialog(ctx, runtime.OpenDialogOptions{Title: title})
+		},
+		confirm: func(title, message, action string) (bool, error) {
+			selection, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
+				Type:          runtime.WarningDialog,
+				Title:         title,
+				Message:       message,
+				Buttons:       []string{cancel, action},
+				DefaultButton: cancel,
+				CancelButton:  cancel,
+			})
+			return selection == action, err
+		},
+		readKey: readVaultKey,
+		add:     github.AddAppKey,
+		verify:  github.VerifyAppKey,
+		remove:  github.RemoveAppKey,
 	}
 }

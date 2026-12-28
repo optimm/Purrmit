@@ -118,6 +118,14 @@ open './desktop/build/Agent Security.app' --args --state "$HOME/.agent-security-
 
 Run the desktop bridge tests with `(cd desktop && go test ./...)`.
 
+### Manage a GitHub App key in Vault
+
+Open **Vault**, enter the decimal GitHub App ID, and choose **Add from PEM…**. Select the GitHub App's RSA private key PEM in the macOS file picker. The desktop validates the PEM locally and adds it to the default Keychain for your macOS user under service `agent-security.github-app` and account equal to the App ID. Keychain items are shared across workspaces for that user. Add preserves an existing item for the same ID. Keep the source PEM out of command arguments, environment variables, repository files, and Docker configuration.
+
+Choose **Verify local key** to check whether the desktop can read a valid RSA private key for that ID. Verification makes no GitHub request and does not verify the App installation, repository, or permissions. **Remove key…** opens a native confirmation and can remove only a key added through the desktop. Manage manually created items in Keychain Access.
+
+Vault is available with or without a connected workspace. Adding a key leaves the current broker configuration in place. For live access, configure the separate [macOS GitHub pilot](#opt-in-macos-github-pilot) and grant the trusted CLI executable separate access to the Keychain item in Keychain Access.
+
 ## Run the Docker isolation and MCP probe
 
 Use a local Linux Docker engine, including Docker Desktop's Linux engine on macOS. Build the host CLI as above. This caches the Go dependencies for the offline worker build. Set `docker_socket` to that engine's absolute Unix socket path and set `worker_arch` to `arm64` or `amd64` to match the engine.
@@ -193,7 +201,7 @@ Review each item on the dedicated pilot host before enabling live access.
 
 Create a dedicated GitHub App and install it in exactly one selected repository. Grant only read access to **Pull requests** and **Checks**. Record its App ID, the installation ID, and the selected repository's numeric ID. Do not use a personal access token or a shared app credential.
 
-On the dedicated macOS account, use **Keychain Access** to add a **Generic Password** item to the default Keychain with name and service `agent-security.github-app`. Set Account to the decimal GitHub App ID and Password to the complete RSA private key PEM, including its `BEGIN` and `END` lines and line breaks. In the item's Access Control settings, allow only the trusted `agent-security` host executable. Do not choose an allow-all setting. Configure access without prompting. Do not put the key in command arguments, environment variables, repository files, or Docker configuration. Keep the executable and its parent directories writable only by the trusted pilot account.
+On the dedicated macOS account, [add the key in Vault](#manage-a-github-app-key-in-vault) or use **Keychain Access** to add a **Generic Password** item to the default Keychain with name and service `agent-security.github-app`. For manual setup, set Account to the decimal GitHub App ID and Password to the complete RSA private key PEM, including its `BEGIN` and `END` lines and line breaks. In the item's Access Control settings, grant the reviewed `agent-security` host executable access without prompting. Limit access to trusted executables. Keep the key out of command arguments, environment variables, repository files, and Docker configuration. Keep the executable and its parent directories writable only by the trusted pilot account.
 
 Rebuild the host CLI from the reviewed, trusted checkout with cgo on macOS and a C compiler available before trusting or allowing it to access Keychain. Then build the worker image using the Docker steps above. Use a new, private state directory dedicated to this exact App installation and repository. It binds to the three IDs supplied at startup and must not be reused with offline mode or another GitHub configuration.
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { at, minutesIn, scopeText, words, type AppConfig, type Grant, type Policy, type ReadResult } from './control';
+import { at, errorText, manageAppKey, minutesIn, scopeText, words, type AppConfig, type Grant, type KeyOperation, type Policy, type ReadResult } from './control';
 import { Badge, Card, Empty, Heading, Icon, Note, Repo, Roles, Scope } from './ui';
 
 export type TransientRead = { id: string; value: ReadResult };
@@ -73,22 +73,85 @@ export function Sessions({grants, runtime, operation, read, readID, dismiss, act
   </>;
 }
 
-export function Vault({app, policy}: {app?: AppConfig; policy: Policy}) {
+const maxAppID = '9223372036854775807';
+const keyActions = [
+  {method: 'AddAppKey', label: 'Add from PEM…', pending: 'Adding…', button: 'primary', success: 'Added the private key to your Keychain.'},
+  {method: 'VerifyAppKey', label: 'Verify local key', pending: 'Verifying…', button: '', success: 'The Keychain item contains a valid local RSA private key.'},
+  {method: 'RemoveAppKey', label: 'Remove key…', pending: 'Removing…', button: 'danger', success: 'Removed the desktop-added key from your Keychain.'},
+] satisfies {method: KeyOperation; label: string; pending: string; button: string; success: string}[];
+
+function AppKeyManagement() {
+  const [id, setID] = React.useState('');
+  const pending = React.useRef(false);
+  const [operation, setOperation] = React.useState<KeyOperation | null>(null);
+  const [feedback, setFeedback] = React.useState<{message: string; error: boolean} | null>(null);
+  const validID = /^[1-9]/.test(id) && !/[^0-9]/.test(id) &&
+    (id.length < maxAppID.length || (id.length === maxAppID.length && id <= maxAppID));
+
+  async function run(action: (typeof keyActions)[number]) {
+    if (!validID || pending.current) return;
+    pending.current = true;
+    setOperation(action.method);
+    setFeedback(null);
+    try {
+      await manageAppKey(action.method, id);
+      setFeedback({message: action.success, error: false});
+    } catch (error) {
+      setFeedback({message: errorText(error), error: true});
+    } finally {
+      pending.current = false;
+      setOperation(null);
+    }
+  }
+
+  return <Card title="GitHub App private key" aside={<Badge tone="neutral">macOS Keychain</Badge>}>
+    <p className="key-description">Manage a key in your macOS user’s Keychain. The item is shared across workspaces on this account.</p>
+    <label className="key-id">
+      <span className="label">GitHub App ID</span>
+      <input type="text" inputMode="numeric" autoComplete="off" spellCheck={false} value={id} disabled={!!operation}
+        aria-describedby="app-key-id-help" aria-invalid={id !== '' && !validID}
+        onChange={event => {
+          setID(event.target.value);
+          setFeedback(null);
+        }}/>
+      <span id="app-key-id-help" className={id !== '' && !validID ? 'small key-invalid' : 'small'}>
+        Enter a decimal ID from 1 to {maxAppID}, with no leading zeros.
+      </span>
+    </label>
+    <div className="actions">
+      {keyActions.map(action => <button key={action.method} type="button" className={`btn ${action.button}`}
+        disabled={!validID || !!operation} onClick={() => void run(action)}>
+        {operation === action.method ? action.pending : action.label}
+      </button>)}
+    </div>
+    {feedback && <div className={`feedback key-feedback${feedback.error ? ' error' : ''}`} role={feedback.error ? 'alert' : 'status'}>
+      <Icon name="info"/><span>{feedback.message}</span>
+    </div>}
+    <div className="key-notes">
+      <p>Add opens the macOS file picker and preserves existing Keychain items. Remove asks for confirmation and applies only to keys added in the desk.</p>
+      <p>Verify checks the local RSA key only. Live access requires a configured broker. Grant the trusted CLI separate permission in Keychain Access.</p>
+    </div>
+  </Card>;
+}
+
+export function Vault({app, policy}: {app?: AppConfig; policy?: Policy}) {
   return <>
-    <Heading kicker="Credential boundary" title="Vault" action={<Badge tone={app ? 'green' : 'amber'}>{app ? 'GitHub App configured' : 'Offline adapter'}</Badge>}>
-      Inspect the broker’s GitHub connection metadata.
+    <Heading kicker="Credential boundary" title="Vault" action={policy && <Badge tone={app ? 'green' : 'amber'}>{app ? 'GitHub App configured' : 'Offline adapter'}</Badge>}>
+      Manage local credentials and inspect the current workspace’s broker connection.
     </Heading>
-    <Card title="GitHub connection" aside={<span className="small">Read only</span>}>
-      <div className="scope-grid">
-        <Scope label="Adapter" title={app ? 'GitHub App' : 'Offline fixture'}>{app ? `App ID ${app.AppID}` : 'Uses data provided by the broker'}</Scope>
-        <Scope label="Installation" title={app ? String(app.InstallationID) : '—'}>{app && `Repository ID ${app.RepositoryID}`}</Scope>
-        <Scope label="Repository scope" title={scopeText(policy.Resource)}>Configured broker boundary</Scope>
-      </div>
-    </Card>
-    <Card title="Action schemas">
-      <div className="role-list">{(policy.Actions ?? []).map(action => <div className="role" key={action.Name}><strong><code>{action.Name}</code></strong><span className="small">{action.Version} · {(action.Fields ?? []).join(', ')}</span></div>)}</div>
-    </Card>
-    <Note>The broker manages credentials. The desktop receives connection IDs and policy metadata.</Note>
+    <AppKeyManagement/>
+    {policy ? <>
+      <Card title="Workspace GitHub connection" aside={<span className="small">Read only</span>}>
+        <div className="scope-grid">
+          <Scope label="Adapter" title={app ? 'GitHub App' : 'Offline fixture'}>{app ? `App ID ${app.AppID}` : 'Uses data provided by the broker'}</Scope>
+          <Scope label="Installation" title={app ? String(app.InstallationID) : '—'}>{app && `Repository ID ${app.RepositoryID}`}</Scope>
+          <Scope label="Repository scope" title={scopeText(policy.Resource)}>Configured broker boundary</Scope>
+        </div>
+      </Card>
+      <Card title="Action schemas">
+        <div className="role-list">{(policy.Actions ?? []).map(action => <div className="role" key={action.Name}><strong><code>{action.Name}</code></strong><span className="small">{action.Version} · {(action.Fields ?? []).join(', ')}</span></div>)}</div>
+      </Card>
+    </> : <Note>Connect a workspace to inspect its GitHub connection and action schemas.</Note>}
   </>;
 }
 

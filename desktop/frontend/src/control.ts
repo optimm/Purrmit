@@ -44,13 +44,20 @@ type Bridge = {
   Read: (grantID: string) => Promise<string>;
   Revoke: (grantID: string) => Promise<string>;
 };
+export type KeyOperation = 'AddAppKey' | 'VerifyAppKey' | 'RemoveAppKey';
 declare global {
   interface Window {
-    go?: { main?: { App?: Bridge & {
+    go?: { main?: { App?: Bridge & Record<KeyOperation, (id: string) => Promise<void>> & {
       SetupAvailable: () => Promise<boolean>;
       ManagedOffline: () => Promise<boolean>;
     } } };
   }
+}
+
+export async function manageAppKey(method: KeyOperation, id: string): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.[method]) throw new Error('Open Agent Security in its native desktop window.');
+  await bridge[method](id);
 }
 
 export async function brokerFlag(method: 'SetupAvailable' | 'ManagedOffline'): Promise<boolean> {
