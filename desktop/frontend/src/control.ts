@@ -55,6 +55,9 @@ type Bridge = {
 export type KeyOperation = 'AddAppKey' | 'VerifyAppKey' | 'RemoveAppKey';
 declare global {
   interface Window {
+    runtime?: {
+      EventsOn: (event: 'desk:review' | 'desk:hidden', listener: () => void) => () => void;
+    };
     go?: { main?: { App?: Bridge & Record<KeyOperation, (id: string) => Promise<void>> & {
       SetupAvailable: () => Promise<boolean>;
       ManagedOffline: () => Promise<boolean>;

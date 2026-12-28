@@ -99,6 +99,8 @@ open './desktop/build/Agent Security.app'
 
 The desk first tries to attach to a running broker in `~/.agent-security`. If none is available, it resumes a previously started desktop workspace or offers **Start offline workspace** on first launch. The offline workspace uses fixture data for `acme/widget` PR #42. It needs no credentials, network access, or worker runtime. The desk runs the broker until quit and stores the workspace ledger in `~/.agent-security-desktop`.
 
+Closing the window hides it and keeps the desk running. Open the shield in the macOS menu bar and choose **Review approvals** to reopen the desk and review the latest pending request. If macOS hides the shield, click **Agent Security** in the Dock to bring it forward, then use the app’s **Access** menu. Choose **Enable notifications** to opt in to generic alerts when the desk observes new pending requests. **Quit** exits the desk and stops its managed broker. External brokers keep running independently.
+
 In **Approvals**, select **New request**, keep **Human-only access** selected, and select **Create preview**. Review the permissions, limits, and digest, then select **Approve access**. The desk opens **Sessions**, where **Read pull request** shows the approved fields. You can revoke the session and review its receipt in **Activity**.
 
 To use an external offline broker, build and start the CLI in a terminal. Leave it running while you use the desk.

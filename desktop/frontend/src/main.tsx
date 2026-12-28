@@ -61,6 +61,8 @@ function App() {
   const lock = useRef(false);
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<{Version: number; Digest: string} | null>(null);
+  const [menuReview, setMenuReview] = useState<'idle' | 'refreshing' | 'ready'>('idle');
+  const reviewPending = useRef(false);
   const [readID, setReadID] = useState<string | null>(null);
   const reading = useRef<string | null>(null);
   const [readResult, setReadResult] = useState<TransientRead | null>(null);
@@ -77,6 +79,7 @@ function App() {
 
   const refresh = useCallback(async (manual = false): Promise<Overview | null> => {
     const generation = ++snapshotGeneration.current;
+    const selectLatest = reviewPending.current && !lock.current;
     refreshInFlight.current = true;
     if (manual) setConnecting(true);
     try {
@@ -86,7 +89,10 @@ function App() {
       if (generation !== snapshotGeneration.current) return null;
       const overview = response.overview;
       setWorkspace({ overview, app: response.github_app, managedOffline });
-      setSelection(previous => previous ?? overview.Pending?.[0] ?? null);
+      const latest = overview.Pending?.[0];
+      const latestRef = latest ? { Version: latest.Version, Digest: latest.Digest } : null;
+      if (selectLatest) setSelection(latestRef);
+      else if (!reviewPending.current) setSelection(previous => previous ?? latestRef);
       setReadResult(result => result && activeGrant(overview, result.id) ? result : null);
       setConnectionError('');
       return overview;
@@ -103,6 +109,10 @@ function App() {
       if (generation === snapshotGeneration.current) {
         refreshInFlight.current = false;
         setConnecting(false);
+        if (selectLatest) {
+          reviewPending.current = false;
+          setMenuReview('ready');
+        }
       }
     }
   }, [clearRead]);
@@ -119,14 +129,39 @@ function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  function navigate(next: View) {
+  const navigate = useCallback((next: View) => {
     if (next === currentView.current) return;
     clearRead();
     setFeedback(null);
     currentView.current = next;
     setView(next);
     viewport.current?.scrollTo(0, 0);
-  }
+  }, [clearRead]);
+
+  useEffect(() => {
+    const review = () => {
+      reviewPending.current = true;
+      setMenuReview('refreshing');
+      clearRead();
+      setFeedback(null);
+      setOpen(false);
+      setSelection(null);
+      navigate('approvals');
+      viewport.current?.scrollTo(0, 0);
+      if (!lock.current) void refresh();
+    };
+    const visibilityChanged = () => {
+      if (document.hidden) clearRead();
+    };
+    const stopReview = window.runtime?.EventsOn('desk:review', review);
+    const stopHidden = window.runtime?.EventsOn('desk:hidden', clearRead);
+    document.addEventListener('visibilitychange', visibilityChanged);
+    return () => {
+      stopReview?.();
+      stopHidden?.();
+      document.removeEventListener('visibilitychange', visibilityChanged);
+    };
+  }, [clearRead, navigate, refresh]);
 
   async function startOffline() {
     if (lock.current || refreshInFlight.current) return;
@@ -143,6 +178,7 @@ function App() {
     } finally {
       lock.current = false;
       setStarting(false);
+      if (reviewPending.current) void refresh();
     }
   }
 
@@ -161,6 +197,7 @@ function App() {
       await refresh();
       lock.current = false;
       setOperation(null);
+      if (reviewPending.current) void refresh();
     }
   }
 
@@ -169,7 +206,7 @@ function App() {
       const response = profileName ? await call('PreviewProfile', profileName, checks, humanOnly, minutes, cap) :
         await call('Preview', checks, humanOnly, minutes, cap);
       if (!response.preview) throw new Error('The broker did not return a request preview.');
-      setSelection(response.preview);
+      if (!reviewPending.current) setSelection(response.preview);
       setOpen(false);
       return `Request ${response.preview.Version} is ready for review.`;
     });
@@ -192,11 +229,12 @@ function App() {
   }
 
   function decide(decision: 'Approve' | 'Reject', preview: Preview) {
+    if (reviewPending.current) return;
     void mutate(decision, '', async () => {
       const response = await call(decision, preview.Version, preview.Digest);
       if (decision === 'Approve' && response.receipt) {
         setOpen(false);
-        navigate('sessions');
+        if (!reviewPending.current) navigate('sessions');
         return `Request ${response.receipt.Version} approved. The session is ready to start.`;
       }
       if (decision === 'Reject' && response.rejected === preview.Version) {
@@ -207,7 +245,7 @@ function App() {
   }
 
   async function read(id: string) {
-    if (reading.current || lock.current) return;
+    if (reading.current || lock.current || document.hidden) return;
     clearRead();
     const generation = readGeneration.current;
     reading.current = id;
@@ -216,7 +254,7 @@ function App() {
     try {
       const response = await call('Read', id);
       const snapshot = await refresh();
-      if (readGeneration.current === generation && currentView.current === 'sessions') {
+      if (readGeneration.current === generation && currentView.current === 'sessions' && !document.hidden) {
         if (response.read && response.receipt?.EndReason === 'active' && snapshot && activeGrant(snapshot, id)) {
           setReadResult({ id, value: response.read });
           setFeedback({ message: 'Read completed.' });
@@ -266,7 +304,8 @@ function App() {
     return <div className="nav-group">
       <div className="group-label">{name}</div>
       {(Object.keys(views) as View[]).filter(key => views[key].section === name).map(key => <button
-        key={key} className={`nav ${view === key ? 'active' : ''}`} aria-label={views[key].label}
+        key={key} className={`nav ${view === key ? 'active' : ''}`}
+        aria-label={key === 'approvals' && pending.length > 0 ? `Approvals, ${pending.length} pending` : views[key].label}
         aria-current={view === key ? 'page' : undefined} onClick={() => navigate(key)}>
         <Icon name={key}/><span className="nav-label">{views[key].label}</span>
         {key === 'approvals' && pending.length > 0 && <span className="count">{pending.length}</span>}
@@ -281,6 +320,7 @@ function App() {
       </div>
       <nav aria-label="Workspace">{section('Access')}{section('Oversight')}</nav>
       <div className="nav-footer">
+        {window.runtime && <p className="small menu-hint">Closing hides this window. Use the menu bar shield or bring the app forward from the Dock and use Access.</p>}
         <div className="userchip"><span className="avatar">{overview?.Policy.Human.slice(0, 2).toUpperCase() || 'AS'}</span>
           <div><strong>{overview?.Policy.Human ?? 'Local workspace'}</strong>
             <span>{managedOffline ? 'Local fixture account' : overview ? 'Broker policy account' : 'Broker connection'}</span></div>
@@ -292,7 +332,7 @@ function App() {
         <span className="eyebrow">{!overview && setupAvailable && view !== 'vault' ? 'Workspace setup' : <>{views[view].section} <span aria-hidden="true">/</span> {views[view].label}</>}</span>
         <div className="top-actions">
           <Badge tone={connected ? app ? 'green' : 'amber' : 'neutral'}>{connected ? app ? 'GitHub App' : managedOffline ? 'Offline workspace' : 'Offline broker' : connecting ? 'Connecting' : starting ? 'Starting' : 'Disconnected'}</Badge>
-          <button type="button" className="btn icon-button" aria-label="Refresh workspace" title="Refresh workspace" disabled={connecting || starting || !!operation || !!readID} onClick={() => void refresh(true)}><Icon name="refresh"/></button>
+          <button type="button" className="btn icon-button" aria-label="Refresh workspace" title="Refresh workspace" disabled={connecting || starting || !!operation || !!readID || menuReview === 'refreshing'} onClick={() => void refresh(true)}><Icon name="refresh"/></button>
         </div>
       </header>
       <div className="view" ref={viewport}>
@@ -309,9 +349,10 @@ function App() {
               {feedback && <div className={`feedback ${feedback.error ? 'error' : ''}`} role={feedback.error ? 'alert' : 'status'}>
                 <Icon name="info"/><span>{feedback.message}</span><button className="btn icon-button" aria-label="Dismiss message" onClick={() => setFeedback(null)}><Icon name="close"/></button>
               </div>}
-              {view === 'approvals' && <Approvals policy={overview.Policy} profiles={profiles} runtime={overview.RuntimeEnabled} managedOffline={!!managedOffline}
-                firstRequest={grants.length === 0} pending={pending} selected={selected} select={select}
-                busy={!!operation} open={open} setOpen={setOpen} create={create} decide={decide} manageProfiles={() => navigate('profiles')}/>}
+              {view === 'approvals' && (menuReview === 'refreshing' ? <Empty title="Refreshing approvals">Checking for pending requests.</Empty> :
+                <Approvals policy={overview.Policy} profiles={profiles} runtime={overview.RuntimeEnabled} managedOffline={!!managedOffline}
+                firstRequest={menuReview === 'idle' && grants.length === 0} pending={pending} selected={selected} select={select}
+                busy={!!operation} open={open} setOpen={setOpen} create={create} decide={decide} manageProfiles={() => navigate('profiles')}/>)}
               {view === 'sessions' && <Sessions grants={grants} runtime={overview.RuntimeEnabled} operation={sessionOperation}
                 read={visibleRead} readID={readID} dismiss={clearRead} act={act} activity={() => navigate('activity')}
                 review={version => {

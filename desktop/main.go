@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"sync"
 
 	"agent-security/internal/github"
 	"github.com/wailsapp/wails/v2"
@@ -35,22 +36,66 @@ func main() {
 		log.Fatal("could not load the bundled desktop assets")
 	}
 	app := newApp(state, len(os.Args) == 1)
-	defer app.close()
-	if err := wails.Run(&options.App{
-		Title:       "Agent Security",
-		Width:       1200,
-		Height:      840,
-		MinWidth:    680,
-		MinHeight:   540,
-		AssetServer: &assetserver.Options{Assets: web},
-		DragAndDrop: &options.DragAndDrop{DisableWebViewDrop: true},
-		Bind:        []interface{}{app},
-		OnStartup:   app.startVault,
-		OnShutdown:  func(context.Context) { app.close() },
-	}); err != nil {
+	var desktopMenu desktopMenuLifecycle
+	closeApp := sync.OnceFunc(func() {
+		desktopMenu.close()
 		app.close()
+	})
+	defer closeApp()
+	prepareMenuNotifications()
+	if err := wails.Run(&options.App{
+		Title:             "Agent Security",
+		Width:             1200,
+		Height:            840,
+		MinWidth:          680,
+		MinHeight:         540,
+		HideWindowOnClose: true,
+		AssetServer:       &assetserver.Options{Assets: web},
+		DragAndDrop:       &options.DragAndDrop{DisableWebViewDrop: true},
+		Bind:              []interface{}{app},
+		OnStartup:         app.startVault,
+		OnDomReady:        func(ctx context.Context) { desktopMenu.start(ctx, app) },
+		OnShutdown:        func(context.Context) { closeApp() },
+	}); err != nil {
+		closeApp()
 		log.Fatal("could not open the Agent Security window")
 	}
+}
+
+type desktopMenuLifecycle struct {
+	mu          sync.Mutex
+	stopMonitor func()
+	closed      bool
+}
+
+func (m *desktopMenuLifecycle) start(ctx context.Context, app *App) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.stopMonitor != nil {
+		return
+	}
+	installMenu(func() {
+		runtime.Show(ctx)
+		runtime.WindowUnminimise(ctx)
+		runtime.WindowShow(ctx)
+		runtime.EventsEmit(ctx, "desk:review")
+	}, func() {
+		runtime.Quit(ctx)
+	}, func() {
+		runtime.EventsEmit(ctx, "desk:hidden")
+	})
+	m.stopMonitor = startApprovalMonitor(app.ctx, app.selectedApprovalStatus, updateMenu, notifyApproval)
+}
+
+func (m *desktopMenuLifecycle) close() {
+	m.mu.Lock()
+	m.closed = true
+	stopMonitor := m.stopMonitor
+	m.mu.Unlock()
+	if stopMonitor != nil {
+		stopMonitor()
+	}
+	removeMenu()
 }
 
 func (a *App) startVault(ctx context.Context) {
