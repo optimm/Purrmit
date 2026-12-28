@@ -36,6 +36,7 @@ type Response = {
 };
 type Bridge = {
   Overview: () => Promise<string>;
+  StartOffline: () => Promise<string>;
   Preview: (checks: boolean, humanOnly: boolean, minutes: number, cap: number) => Promise<string>;
   Approve: (version: number, digest: string) => Promise<string>;
   Reject: (version: number, digest: string) => Promise<string>;
@@ -44,7 +45,21 @@ type Bridge = {
   Revoke: (grantID: string) => Promise<string>;
 };
 declare global {
-  interface Window { go?: { main?: { App?: Bridge } } }
+  interface Window {
+    go?: { main?: { App?: Bridge & {
+      SetupAvailable: () => Promise<boolean>;
+      ManagedOffline: () => Promise<boolean>;
+    } } };
+  }
+}
+
+export async function brokerFlag(method: 'SetupAvailable' | 'ManagedOffline'): Promise<boolean> {
+  const bridge = window.go?.main?.App;
+  try {
+    return await bridge?.[method]?.() === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function call<K extends keyof Bridge>(method: K, ...args: Parameters<Bridge[K]>): Promise<Response> {

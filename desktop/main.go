@@ -9,6 +9,7 @@ package main
 import "C"
 
 import (
+	"context"
 	"embed"
 	"io/fs"
 	"log"
@@ -31,6 +32,8 @@ func main() {
 	if err != nil {
 		log.Fatal("could not load the bundled desktop assets")
 	}
+	app := newApp(state, len(os.Args) == 1)
+	defer app.close()
 	if err := wails.Run(&options.App{
 		Title:       "Agent Security",
 		Width:       1200,
@@ -39,8 +42,10 @@ func main() {
 		MinHeight:   540,
 		AssetServer: &assetserver.Options{Assets: web},
 		DragAndDrop: &options.DragAndDrop{DisableWebViewDrop: true},
-		Bind:        []interface{}{&App{state: state}},
+		Bind:        []interface{}{app},
+		OnShutdown:  func(context.Context) { app.close() },
 	}); err != nil {
+		app.close()
 		log.Fatal("could not open the Agent Security window")
 	}
 }

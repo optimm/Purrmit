@@ -2,14 +2,14 @@ import React, { useState, type FormEvent } from 'react';
 import { at, minutesIn, scopeText, type Policy, type Preview } from './control';
 import { Badge, Card, Empty, Heading, Icon, Note, Repo, Roles, Scope } from './ui';
 
-function RequestForm({policy, busy, create, cancel}: {
-  policy: Policy; busy: boolean; create: (checks: boolean, humanOnly: boolean, minutes: number, cap: number) => void;
+function RequestForm({policy, runtime, busy, create, cancel}: {
+  policy: Policy; runtime: boolean; busy: boolean; create: (checks: boolean, humanOnly: boolean, minutes: number, cap: number) => void;
   cancel: () => void;
 }) {
   const maxMinutes = Math.min(10, minutesIn(policy.MaxDuration));
   const maxCap = Math.min(6, policy.MaxCap);
   const [checks, setChecks] = useState(false);
-  const [humanOnly, setHumanOnly] = useState(false);
+  const [humanOnly, setHumanOnly] = useState(!runtime);
   const [minutes, setMinutes] = useState(String(Math.min(5, maxMinutes)));
   const [cap, setCap] = useState(String(Math.min(4, maxCap)));
   const actions = humanOnly ? policy.HumanPerform ?? [] : policy.HumanDelegate ?? [];
@@ -28,7 +28,7 @@ function RequestForm({policy, busy, create, cancel}: {
         </div>
         <div className="check-list">
           <label className="check"><input type="checkbox" checked={checks && canCheck} disabled={!canCheck} onChange={event => setChecks(event.target.checked)}/><span><strong>Include check results</strong><small>Read checks for the pull request’s pinned head.</small></span></label>
-          <label className="check"><input type="checkbox" checked={humanOnly} onChange={event => setHumanOnly(event.target.checked)}/><span><strong>Human-only access</strong><small>Use a direct read from the access desk.</small></span></label>
+          <label className="check"><input type="checkbox" checked={humanOnly} onChange={event => setHumanOnly(event.target.checked)}/><span><strong>Human-only access</strong><small>{runtime ? 'Use a direct read from the access desk.' : 'Use a direct read. This broker has no worker runtime.'}</small></span></label>
         </div>
         <div className="actions"><span className="small">The lifetime starts when the preview is created.</span><span className="spacer"/><button className="btn" type="button" onClick={cancel}>Cancel</button><button className="btn primary" type="submit">{busy ? 'Creating…' : 'Create preview'}</button></div>
       </fieldset>
@@ -36,8 +36,8 @@ function RequestForm({policy, busy, create, cancel}: {
   </Card>;
 }
 
-export function Approvals({policy, pending, selected, select, busy, open, setOpen, create, decide}: {
-  policy: Policy; pending: Preview[]; selected?: Preview; select: (version: number) => void; busy: boolean;
+export function Approvals({policy, runtime, managedOffline, firstRequest, pending, selected, select, busy, open, setOpen, create, decide}: {
+  policy: Policy; runtime: boolean; managedOffline: boolean; firstRequest: boolean; pending: Preview[]; selected?: Preview; select: (version: number) => void; busy: boolean;
   open: boolean; setOpen: (value: boolean) => void;
   create: (checks: boolean, humanOnly: boolean, minutes: number, cap: number) => void;
   decide: (decision: 'Approve' | 'Reject', preview: Preview) => void;
@@ -59,7 +59,7 @@ export function Approvals({policy, pending, selected, select, busy, open, setOpe
       action={!open && <button className="btn primary" disabled={busy} onClick={() => setOpen(true)}><Icon name="plus"/>New request</button>}>
       {selected ? 'Review the exact permissions before granting access.' : 'Review requests for access to the configured pull request.'}
     </Heading>
-    {open && <RequestForm policy={policy} busy={busy} create={create} cancel={() => setOpen(false)}/>}
+    {open && <RequestForm policy={policy} runtime={runtime} busy={busy} create={create} cancel={() => setOpen(false)}/>}
     {pending.length > 0 && <div className="selection">
         <label><span className="label">Pending request</span><select value={selected?.Version ?? ''} disabled={busy} onChange={event => select(Number(event.target.value))}>
           {!selected && <option value="" disabled>Choose a pending request</option>}
@@ -97,7 +97,13 @@ export function Approvals({policy, pending, selected, select, busy, open, setOpe
         <span className="small">Request {selected.Version} · Plan schema {plan.Schema}</span>
         <button className="btn primary" disabled={busy || expired} onClick={() => decide('Approve', selected)}>Approve access</button>
       </div>
-    </> : !open && <Empty title={pending.length > 0 ? "Select a pending request" : "No pending requests"}>
+    </> : !open && managedOffline && firstRequest && pending.length === 0 ? <Card title="Read your first pull request">
+      <ol className="onboarding-steps">
+        <li><strong>Preview human-only access.</strong> Select <b>New request</b>, then <b>Create preview</b>.</li>
+        <li><strong>Review and approve.</strong> Check the permissions and limits, then select <b>Approve access</b>.</li>
+        <li><strong>Read the fixture.</strong> In Sessions, select <b>Read pull request</b> to see the approved fields.</li>
+      </ol>
+    </Card> : !open && <Empty title={pending.length > 0 ? "Select a pending request" : "No pending requests"}>
       {pending.length > 0 ? "Choose a request above to review its exact permissions." : "Create a preview to review permissions, limits, and roles before approval."}
     </Empty>}
   </>;

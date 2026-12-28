@@ -90,28 +90,27 @@ Use `grant read` for human-only grants and `grant run` for grants with worker ro
 
 ## Use the macOS Access desk
 
-Install Go 1.26 or later, Node.js 22.12 or later, and the Xcode Command Line Tools. From the repository root, build the CLI broker and the desktop app.
+Install Go 1.26 or later, Node.js 22.12 or later, and the Xcode Command Line Tools. From the repository root, build and open the desktop app.
 
 ```sh
-go build -o ./bin/agent-security ./cmd/agent-security
 ./desktop/build-macos.sh
-```
-
-Start the offline broker in a terminal, and leave it running while you review access.
-
-```sh
-./bin/agent-security serve --repo acme/widget --pr 42
-```
-
-In a second terminal, open the Access desk.
-
-```sh
 open './desktop/build/Agent Security.app'
 ```
 
-The desk shows the broker's configured repository and pull request. Preview the read access, review the plan and digest, then approve or reject it. Use a human-only grant to read the approved fields directly. Use a worker grant with a [runtime-enabled broker](#run-the-docker-isolation-and-mcp-probe) to start the worker probe. You can review receipts and revoke grants from the desk.
+The desk first tries to attach to a running broker in `~/.agent-security`. If none is available, it resumes a previously started desktop workspace or offers **Start offline workspace** on first launch. The offline workspace uses fixture data for `acme/widget` PR #42. It needs no credentials, network access, or worker runtime. The desk runs the broker until quit and stores the workspace ledger in `~/.agent-security-desktop`.
 
-Both processes default to `~/.agent-security`. If the broker was started with `--state DIR`, use the same directory when launching the desk. Quit the desk before relaunching with new arguments.
+In **Approvals**, select **New request**, keep **Human-only access** selected, and select **Create preview**. Review the permissions, limits, and digest, then select **Approve access**. The desk opens **Sessions**, where **Read pull request** shows the approved fields. You can revoke the session and review its receipt in **Activity**.
+
+To use an external offline broker, build and start the CLI in a terminal. Leave it running while you use the desk.
+
+```sh
+go build -o ./bin/agent-security ./cmd/agent-security
+./bin/agent-security serve --repo acme/widget --pr 42
+```
+
+Launch the desk after starting the broker, or select **Retry connection** if the desk is already showing workspace setup or a disconnected state. The desk shows the broker's configured repository and pull request. Use a worker grant with a [runtime-enabled broker](#run-the-docker-isolation-and-mcp-probe) to start the worker probe.
+
+If the broker was started with `--state DIR`, use the same directory when launching the desk. Passing `--state` selects external broker mode and disables desktop workspace startup. Quit the desk before relaunching with new arguments.
 
 ```sh
 open './desktop/build/Agent Security.app' --args --state "$HOME/.agent-security-pr43"

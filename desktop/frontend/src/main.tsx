@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Approvals } from './approvals';
-import { call, errorText, scopeText, type AppConfig, type Overview, type Preview } from './control';
-import { Badge, Empty, Icon } from './ui';
+import { brokerFlag, call, errorText, scopeText, type AppConfig, type Overview, type Preview } from './control';
+import { Badge, Card, Empty, Heading, Icon, Repo } from './ui';
 import { Activity, Profiles, Sessions, Vault, type TransientRead } from './workspace';
 import './style.css';
 
@@ -16,7 +16,31 @@ const views = {
 type View = keyof typeof views;
 type Mutation = 'Preview' | 'Approve' | 'Reject' | 'Run' | 'Revoke';
 type Operation = { name: Mutation; id: string };
-type Workspace = { overview: Overview; app?: AppConfig };
+type Workspace = { overview: Overview; managedOffline: boolean; app?: AppConfig };
+
+const externalBrokerCommand = 'go build -o ./bin/agent-security ./cmd/agent-security\n./bin/agent-security serve --repo acme/widget --pr 42';
+
+function WorkspaceSetup({starting, error, start, retry}: {
+  starting: boolean; error: string; start: () => void; retry: () => void;
+}) {
+  return <>
+    <Heading kicker="Workspace setup" title="Welcome to Access desk">
+      Start a local example to try the approval and read workflow.
+    </Heading>
+    <Card title="Offline workspace">
+      <Repo resource={{Repo: 'acme/widget', PR: 42}}>Example pull request with fixture data</Repo>
+      <p className="sub setup-description">The desk runs the broker locally. No credentials or network access are needed.</p>
+      {error && <p className="feedback error setup-error" role="alert">{error}</p>}
+      <div className="actions">
+        <button className="btn primary" disabled={starting} onClick={start}>{starting ? 'Starting offline workspace…' : 'Start offline workspace'}</button>
+      </div>
+    </Card>
+    <Card title="External broker">
+      <p className="sub">Already running a broker on this Mac? Retry the connection.</p>
+      <div className="actions"><button className="btn" disabled={starting} onClick={retry}>Retry connection</button></div>
+    </Card>
+  </>;
+}
 
 function activeGrant(overview: Overview, id: string) {
   return (overview.Grants ?? []).some(({ Receipt }) => Receipt.RootGrantID === id
@@ -28,6 +52,9 @@ function App() {
   const currentView = useRef<View>('approvals');
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [connectionError, setConnectionError] = useState('');
+  const [setupAvailable, setSetupAvailable] = useState(false);
+  const [setupError, setSetupError] = useState('');
+  const [starting, setStarting] = useState(false);
   const [feedback, setFeedback] = useState<{message: string; error?: boolean} | null>(null);
   const [connecting, setConnecting] = useState(true);
   const [operation, setOperation] = useState<Operation | null>(null);
@@ -55,18 +82,21 @@ function App() {
     try {
       const response = await call('Overview');
       if (!response.overview) throw new Error('The broker did not return its workspace policy.');
+      const managedOffline = await brokerFlag('ManagedOffline');
       if (generation !== snapshotGeneration.current) return null;
       const overview = response.overview;
-      setWorkspace({ overview, app: response.github_app });
+      setWorkspace({ overview, app: response.github_app, managedOffline });
       setSelection(previous => previous ?? overview.Pending?.[0] ?? null);
       setReadResult(result => result && activeGrant(overview, result.id) ? result : null);
       setConnectionError('');
       return overview;
     } catch (error) {
+      const available = await brokerFlag('SetupAvailable');
       if (generation === snapshotGeneration.current) {
         setWorkspace(null);
         clearRead();
         setConnectionError(errorText(error));
+        setSetupAvailable(available);
       }
       return null;
     } finally {
@@ -96,6 +126,24 @@ function App() {
     currentView.current = next;
     setView(next);
     viewport.current?.scrollTo(0, 0);
+  }
+
+  async function startOffline() {
+    if (lock.current || refreshInFlight.current) return;
+    lock.current = true;
+    setStarting(true);
+    setSetupError('');
+    try {
+      const response = await call('StartOffline');
+      if (!response.overview) throw new Error('The offline broker did not return its workspace policy.');
+      navigate('approvals');
+      await refresh();
+    } catch (error) {
+      setSetupError(errorText(error));
+    } finally {
+      lock.current = false;
+      setStarting(false);
+    }
   }
 
   async function mutate(name: Mutation, id: string, perform: () => Promise<string>) {
@@ -180,7 +228,7 @@ function App() {
     });
   }
 
-  const { overview, app } = workspace ?? {};
+  const { overview, app, managedOffline } = workspace ?? {};
   const pending = overview?.Pending ?? [];
   const grants = overview?.Grants ?? [];
   const selected = pending.find(preview => preview.Version === selection?.Version && preview.Digest === selection.Digest);
@@ -215,31 +263,33 @@ function App() {
       <div className="nav-footer">
         <div className="userchip"><span className="avatar">{overview?.Policy.Human.slice(0, 2).toUpperCase() || 'AS'}</span>
           <div><strong>{overview?.Policy.Human ?? 'Local workspace'}</strong>
-            <span>{overview ? 'Broker policy account' : 'Broker connection'}</span></div>
+            <span>{managedOffline ? 'Local fixture account' : overview ? 'Broker policy account' : 'Broker connection'}</span></div>
         </div>
       </div>
     </aside>
     <main className="content">
       <header className="topline">
-        <span className="eyebrow">{views[view].section} <span aria-hidden="true">/</span> {views[view].label}</span>
+        <span className="eyebrow">{!overview && setupAvailable ? 'Workspace setup' : <>{views[view].section} <span aria-hidden="true">/</span> {views[view].label}</>}</span>
         <div className="top-actions">
-          <Badge tone={connected ? app ? 'green' : 'amber' : 'neutral'}>{connected ? app ? 'GitHub App' : 'Offline broker' : connecting ? 'Connecting' : 'Disconnected'}</Badge>
-          <button type="button" className="btn icon-button" aria-label="Refresh workspace" title="Refresh workspace" disabled={connecting || !!operation || !!readID} onClick={() => void refresh(true)}><Icon name="refresh"/></button>
+          <Badge tone={connected ? app ? 'green' : 'amber' : 'neutral'}>{connected ? app ? 'GitHub App' : managedOffline ? 'Offline workspace' : 'Offline broker' : connecting ? 'Connecting' : starting ? 'Starting' : 'Disconnected'}</Badge>
+          <button type="button" className="btn icon-button" aria-label="Refresh workspace" title="Refresh workspace" disabled={connecting || starting || !!operation || !!readID} onClick={() => void refresh(true)}><Icon name="refresh"/></button>
         </div>
       </header>
       <div className="view" ref={viewport}>
         <div className="page">
           {!overview ? connecting ? <Empty title="Connecting to the broker">Loading workspace policy and receipts.</Empty> :
+            setupAvailable ? <WorkspaceSetup starting={starting} error={setupError} start={() => void startOffline()} retry={() => void refresh(true)}/> :
             <Empty title="Broker disconnected">
               <p>{connectionError || 'The access desk could not load the broker.'}</p>
               <p>From the repository root, start an offline broker in a terminal. Use the same state directory as the desktop.</p>
-              <pre className="command"><code>{'go build -o ./bin/agent-security ./cmd/agent-security\n./bin/agent-security serve --repo acme/widget --pr 42'}</code></pre>
+              <pre className="command"><code>{externalBrokerCommand}</code></pre>
               <button className="btn primary" onClick={() => void refresh(true)}>Retry connection</button>
             </Empty> : <>
               {feedback && <div className={`feedback ${feedback.error ? 'error' : ''}`} role={feedback.error ? 'alert' : 'status'}>
                 <Icon name="info"/><span>{feedback.message}</span><button className="btn icon-button" aria-label="Dismiss message" onClick={() => setFeedback(null)}><Icon name="close"/></button>
               </div>}
-              {view === 'approvals' && <Approvals policy={overview.Policy} pending={pending} selected={selected} select={select}
+              {view === 'approvals' && <Approvals policy={overview.Policy} runtime={overview.RuntimeEnabled} managedOffline={!!managedOffline}
+                firstRequest={grants.length === 0} pending={pending} selected={selected} select={select}
                 busy={!!operation} open={open} setOpen={setOpen} create={create} decide={decide}/>}
               {view === 'sessions' && <Sessions grants={grants} runtime={overview.RuntimeEnabled} operation={sessionOperation}
                 read={visibleRead} readID={readID} dismiss={clearRead} act={act} activity={() => navigate('activity')}

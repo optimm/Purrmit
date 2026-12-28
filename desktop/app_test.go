@@ -37,7 +37,8 @@ func TestDesktopState(t *testing.T) {
 }
 
 func TestDesktopUnavailableBroker(t *testing.T) {
-	app := &App{state: filepath.Join(t.TempDir(), "private-state")}
+	app := newApp(filepath.Join(t.TempDir(), "private-state"), false)
+	t.Cleanup(app.close)
 	if got, err := app.Overview(); got != "" || err != errBrokerUnavailable {
 		t.Fatalf("unavailable broker returned %q, %v", got, err)
 	}

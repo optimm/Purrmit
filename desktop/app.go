@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"agent-security/internal/control"
@@ -21,7 +22,34 @@ var (
 
 // App exposes the desktop review actions for one state directory.
 type App struct {
-	state string
+	state   string
+	offline string
+	ctx     context.Context
+	cancel  context.CancelFunc
+
+	mu       sync.Mutex
+	selected string
+	owned    *offlineBroker
+}
+
+func newApp(state string, defaultState bool) *App {
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &App{state: state, ctx: ctx, cancel: cancel}
+	if defaultState {
+		a.offline = filepath.Join(filepath.Dir(state), ".agent-security-desktop")
+	} else {
+		a.selected = state
+	}
+	return a
+}
+
+func (a *App) close() {
+	a.cancel()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.owned != nil {
+		<-a.owned.done
+	}
 }
 
 func desktopState(args []string) (string, error) {
@@ -91,7 +119,10 @@ func (a *App) Revoke(grant string) (string, error) {
 }
 
 func (a *App) call(req control.Request) (string, error) {
-	resp, err := a.request(req)
+	return displayResponse(a.request(req))
+}
+
+func displayResponse(resp control.Response, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +134,24 @@ func (a *App) call(req control.Request) (string, error) {
 }
 
 func (a *App) request(req control.Request) (control.Response, error) {
-	resp, err := transport.Call(context.Background(), a.state, req)
+	a.mu.Lock()
+	if a.selected == "" && req.Op == control.OpOverview {
+		defer a.mu.Unlock()
+		return a.discover()
+	}
+	state, owned := a.selected, a.owned
+	a.mu.Unlock()
+	if state == "" || a.ctx.Err() != nil || owned.stopped() {
+		return control.Response{}, errBrokerUnavailable
+	}
+	resp, err := transport.Call(a.ctx, state, req)
+	if owned.stopped() {
+		return control.Response{}, errBrokerUnavailable
+	}
+	return publicResponse(resp, err)
+}
+
+func publicResponse(resp control.Response, err error) (control.Response, error) {
 	if err == nil {
 		return resp, nil
 	}

@@ -171,6 +171,10 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 10p
 .empty-icon { display: grid; place-items: center; width: 36px; height: 36px; margin: auto; border-radius: 9px; background: var(--accent-bg); color: var(--accent-dark); }
 .empty-icon .icon { width: 19px; height: 19px; }
 .command { width: fit-content; max-width: 100%; padding: 10px; margin: 12px auto; text-align: left; white-space: pre-wrap; background: var(--surface); color: var(--ink); border-radius: 7px; }
+.setup-description, .setup-error { margin-top: 12px; }
+.onboarding-steps { display: grid; gap: 10px; margin: 0; padding-left: 22px; color: var(--muted); font-size: 13px; }
+.onboarding-steps li::marker { color: var(--accent-dark); font-weight: 700; }
+.onboarding-steps strong { color: var(--ink); }
 
 fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
 .form-layout { display: grid; grid-template-columns: 2fr repeat(2, minmax(0, 1fr)); gap: 10px; }

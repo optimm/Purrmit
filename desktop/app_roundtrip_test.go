@@ -83,6 +83,14 @@ func startOfflineBroker(t *testing.T, resource plan.Resource) *App {
 	}
 	t.Cleanup(func() { os.RemoveAll(parent) })
 	dir := filepath.Join(parent, "state")
+	serveOfflineBroker(t, dir, resource)
+	app := newApp(dir, false)
+	t.Cleanup(app.close)
+	return app
+}
+
+func serveOfflineBroker(t *testing.T, dir string, resource plan.Resource) func() {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	var serveErr error
@@ -105,7 +113,7 @@ func startOfflineBroker(t *testing.T, resource plan.Resource) *App {
 			}
 		})
 	}()
-	t.Cleanup(func() {
+	stop := func() {
 		cancel()
 		select {
 		case <-done:
@@ -115,7 +123,8 @@ func startOfflineBroker(t *testing.T, resource plan.Resource) *App {
 		case <-time.After(2 * time.Second):
 			t.Error("offline broker did not stop")
 		}
-	})
+	}
+	t.Cleanup(stop)
 	timeout := time.NewTimer(2 * time.Second)
 	defer timeout.Stop()
 	ticker := time.NewTicker(time.Millisecond)
@@ -123,7 +132,7 @@ func startOfflineBroker(t *testing.T, resource plan.Resource) *App {
 	for {
 		info, err := os.Lstat(filepath.Join(dir, "ctl.sock"))
 		if err == nil && info.Mode() == os.ModeSocket|0600 {
-			return &App{state: dir}
+			return stop
 		}
 		select {
 		case <-done:
