@@ -44,7 +44,7 @@ func main() {
 	defer closeApp()
 	prepareMenuNotifications()
 	if err := wails.Run(&options.App{
-		Title:             "Agent Security",
+		Title:             "Purrmit",
 		Width:             1200,
 		Height:            840,
 		MinWidth:          680,
@@ -58,7 +58,7 @@ func main() {
 		OnShutdown:        func(context.Context) { closeApp() },
 	}); err != nil {
 		closeApp()
-		log.Fatal("could not open the Agent Security window")
+		log.Fatal("could not open the Purrmit window")
 	}
 }
 

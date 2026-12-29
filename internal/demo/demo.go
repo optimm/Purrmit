@@ -105,7 +105,7 @@ func RunWithStore(out io.Writer, storage ledger.Store) error {
 	}
 
 	var transcript bytes.Buffer
-	fmt.Fprintln(&transcript, "Agent Security offline demo")
+	fmt.Fprintln(&transcript, "Purrmit offline demo")
 	fmt.Fprintf(&transcript, "\nRepeat proposal for %s PR #%d\n", resource.Repo, resource.PR)
 	for _, role := range next.Plan.Roles {
 		if slices.Contains(role.Perform, plan.ChecksList) && !slices.ContainsFunc(old.Plan.Roles, func(previous plan.Role) bool {

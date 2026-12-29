@@ -316,7 +316,7 @@ function App() {
   return <div className="app">
     <aside className="sidebar">
       <div className="workspace"><span className="brand-mark"><Icon name="star"/></span>
-        <div className="workspace-copy"><strong>Agent Security</strong><span>Access desk</span></div>
+        <div className="workspace-copy"><strong>Purrmit</strong><span>Access desk</span></div>
       </div>
       <nav aria-label="Workspace">{section('Access')}{section('Oversight')}</nav>
       <div className="nav-footer">

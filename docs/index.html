@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Review and limit an agent’s access to a GitHub pull request. Try Agent Security’s offline demo.">
-<title>Agent Security — Scoped access for GitHub pull requests</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317233f'/%3E%3Cpath d='M16 5 25 9v7c0 5-4 8-9 11-5-3-9-6-9-11V9Z' fill='none' stroke='%239cf5cf' stroke-width='2'/%3E%3Cpath d='m11 16 4 4 6-7' fill='none' stroke='%239cf5cf' stroke-width='2'/%3E%3C/svg%3E">
+<meta name="description" content="Review and limit an agent’s access to a GitHub pull request. Try Purrmit’s offline demo.">
+<title>Purrmit — Scoped access for GitHub pull requests</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317233f'/%3E%3Cpath d='M7 6l6 4a16 16 0 0 1 6 0l6-4v10c0 5-4 8-9 11-5-3-9-6-9-11Z' fill='none' stroke='%239cf5cf' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='m11 16 4 4 6-7' fill='none' stroke='%239cf5cf' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root {
   color-scheme: light;
@@ -35,15 +35,17 @@ button:disabled { cursor: default; opacity: .55; }
 .top { min-height: 76px; padding-block: 12px; }
 .brand { display: inline-flex; gap: .7rem; align-items: center; font-weight: 750; letter-spacing: -.035em; text-decoration: none; font-size: 1.2rem; }
 .brand svg { width: 34px; height: 34px; }
-nav { display: flex; flex-wrap: wrap; gap: .5rem 1.65rem; font-size: .91rem; }
+nav { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.65rem; font-size: .91rem; }
 nav a { text-decoration: none; }
 nav a:hover { text-decoration: underline; }
+.repo-link { display: inline-flex; align-items: center; gap: .35rem; font-weight: 700; }
+.repo-link span { color: var(--indigo); }
 .hero {
   border-block: 1px solid var(--rule);
   background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
   background-size: 24px 24px;
 }
-.hero-inner { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1fr); gap: clamp(26px, 5vw, 76px); align-items: center; padding-block: clamp(40px, 7vw, 90px); }
+.hero-inner { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1fr); gap: clamp(26px, 5vw, 76px); align-items: center; padding-block: clamp(36px, 5vw, 64px); }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: clamp(3rem, 5.95vw, 5.35rem); line-height: .99; letter-spacing: -.045em; word-spacing: .02em; font-weight: 800; }
 h1 span { color: var(--indigo); }
@@ -62,7 +64,7 @@ h3 { font-size: 1.16rem; line-height: 1.25; letter-spacing: -.03em; }
 .console-top { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .35rem 1rem; padding: .9rem 1.2rem; border-bottom: 1px solid var(--line); color: var(--dim); }
 .sim { color: var(--mint); }
 .sim::before { content: ""; display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; margin-right: .45rem; vertical-align: .1em; }
-.console-art { display: block; width: 100%; height: auto; background: #141f3c; border-bottom: 1px solid var(--line); }
+.console-art { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: contain; background: #141f3c; border-bottom: 1px solid var(--line); }
 .console-body { padding: 1.15rem 1.2rem 1.25rem; }
 .console-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .7rem; }
 .console h2 { font-size: clamp(1.4rem, 3.1vw, 2.1rem); letter-spacing: -.045em; }
@@ -96,6 +98,8 @@ footer { border-top: 1px solid var(--rule); }
 }
 @media (max-width: 400px) {
   .wrap { width: calc(100% - 32px); }
+  nav { gap: .5rem .85rem; font-size: .85rem; }
+  h1 { font-size: clamp(2.5rem, 12vw, 3rem); }
   .console-top, .console-body { padding-inline: .8rem; }
 }
 </style>
@@ -103,13 +107,14 @@ footer { border-top: 1px solid var(--rule); }
 <body id="top">
 <header class="top wrap">
   <a class="brand" href="#top">
-    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#17233f"/><path d="M16 5 25 9v7c0 5-4 8-9 11-5-3-9-6-9-11V9Zm-5 11 4 4 6-7" fill="none" stroke="#9cf5cf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    Agent Security
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#17233f"/><path d="M7 6l6 4a16 16 0 0 1 6 0l6-4v10c0 5-4 8-9 11-5-3-9-6-9-11Zm-5 11 4 4 6-7" fill="none" stroke="#9cf5cf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    Purrmit
   </a>
   <nav aria-label="Main">
     <a href="#how">How it works</a>
     <a href="#capabilities">Capabilities</a>
     <a href="#setup">Setup</a>
+    <a class="repo-link" href="https://github.com/optimm/Purrmit">GitHub <span aria-hidden="true">↗</span></a>
   </nav>
 </header>
 <main>
@@ -127,21 +132,7 @@ footer { border-top: 1px solid var(--rule); }
       </div>
       <article class="console" aria-labelledby="sample">
         <div class="console-top label"><span>Access desk / approval</span><span class="sim">Offline simulation</span></div>
-        <svg class="console-art" viewBox="0 0 560 164" aria-hidden="true">
-          <defs>
-            <pattern id="panel-grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#40527b" stroke-opacity=".52"/></pattern>
-            <linearGradient id="shield" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#5443cb"/><stop offset="1" stop-color="#25286b"/></linearGradient>
-          </defs>
-          <rect width="560" height="164" fill="url(#panel-grid)"/>
-          <g fill="none" stroke="#695ce5" stroke-width="1.5">
-            <path d="M69 51h77l30 29h64m-147 39h64l30-20h53m80-19h76l31-29h64m-171 48h62l30 20h55"/>
-            <path d="M258 20h44l52 34v56l-52 34h-44l-52-34V54Z" stroke-dasharray="4 5"/>
-          </g>
-          <g fill="#182345" stroke="#9cf5cf" stroke-width="1.5"><circle cx="69" cy="51" r="5"/><circle cx="93" cy="119" r="5"/><circle cx="491" cy="51" r="5"/><circle cx="467" cy="119" r="5"/></g>
-          <path d="M280 26c16 10 32 16 49 19v31c0 31-18 47-49 63-31-16-49-32-49-63V45c17-3 33-9 49-19Z" fill="url(#shield)" stroke="#a99fff" stroke-width="2"/>
-          <path d="M280 40c12 7 23 11 35 14v22c0 23-12 35-35 49-23-14-35-26-35-49V54c12-3 23-7 35-14Z" fill="none" stroke="#a99fff" stroke-opacity=".55"/>
-          <path d="m263 81 11 11 23-24" fill="none" stroke="#9cf5cf" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
-        </svg>
+        <img class="console-art" src="assets/purrmit.png" width="1536" height="1024" alt="A tuxedo cat guards a secure vault." fetchpriority="high">
         <div class="console-body">
           <div class="console-heading">
             <h2 id="sample">acme/widget <span class="console-meta">PR #42</span></h2>
@@ -196,12 +187,12 @@ footer { border-top: 1px solid var(--rule); }
       <h2>Build for macOS</h2>
       <p>Install Go 1.26+, Node.js 22.12+ and the Xcode Command Line Tools, then run from the repository root.</p>
       <pre><code>./desktop/build-macos.sh
-open './desktop/build/Agent Security.app'</code></pre>
-      <p>Start an offline workspace in the desk. For live read access, see the opt-in macOS GitHub App pilot in the repository README.</p>
+open './desktop/build/Purrmit.app'</code></pre>
+      <p>Start an offline workspace in the desk. For live read access, see the <a href="https://github.com/optimm/Purrmit#readme">opt-in macOS GitHub App pilot</a> in the repository README.</p>
     </div>
   </section>
 </main>
-<footer><div class="wrap footer-inner"><strong>Agent Security</strong><a href="#top">Back to top ↑</a></div></footer>
+<footer><div class="wrap footer-inner"><strong>Purrmit</strong><a href="#top">Back to top ↑</a></div></footer>
 <script>
 const byId = (id) => document.getElementById(id);
 const copy = byId('copy');

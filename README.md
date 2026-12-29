@@ -1,6 +1,10 @@
-# Agent Security
+# Purrmit
 
-Agent Security reviews and limits an agent's access to a GitHub pull request. The demo and Docker probe use fake GitHub data and run offline without credentials. A separate, opt-in macOS pilot mode can read one configured GitHub repository through a dedicated GitHub App. It requires the setup and isolation review below.
+<p align="center">
+  <img src="docs/assets/purrmit.png" width="420" alt="Purrmit mascot">
+</p>
+
+Purrmit reviews and limits an agent's access to a GitHub pull request. The demo and Docker probe use fake GitHub data and run offline without credentials. A separate, opt-in macOS pilot mode can read one configured GitHub repository through a dedicated GitHub App. It requires the setup and isolation review below.
 
 ## Run the demo
 
@@ -94,12 +98,12 @@ Install Go 1.26 or later, Node.js 22.12 or later, and the Xcode Command Line Too
 
 ```sh
 ./desktop/build-macos.sh
-open './desktop/build/Agent Security.app'
+open './desktop/build/Purrmit.app'
 ```
 
 The desk first tries to attach to a running broker in `~/.agent-security`. If none is available, it resumes a previously started desktop workspace or offers **Start offline workspace** on first launch. The offline workspace uses fixture data for `acme/widget` PR #42. It needs no credentials, network access, or worker runtime. The desk runs the broker until quit and stores the workspace ledger in `~/.agent-security-desktop`.
 
-Closing the window hides it and keeps the desk running. Open the shield in the macOS menu bar and choose **Review approvals** to reopen the desk and review the latest pending request. If macOS hides the shield, click **Agent Security** in the Dock to bring it forward, then use the app’s **Access** menu. Choose **Enable notifications** to opt in to generic alerts when the desk observes new pending requests. **Quit** exits the desk and stops its managed broker. External brokers keep running independently.
+Closing the window hides it and keeps the desk running. Open the shield in the macOS menu bar and choose **Review approvals** to reopen the desk and review the latest pending request. If macOS hides the shield, click **Purrmit** in the Dock to bring it forward, then use the app’s **Access** menu. Choose **Enable notifications** to opt in to generic alerts when the desk observes new pending requests. **Quit** exits the desk and stops its managed broker. External brokers keep running independently.
 
 In **Approvals**, select **New request**, keep **Human-only access** selected, and select **Create preview**. Review the permissions, limits, and digest, then select **Approve access**. The desk opens **Sessions**, where **Read pull request** shows the approved fields. You can revoke the session and review its receipt in **Activity**.
 
@@ -115,7 +119,7 @@ Launch the desk after starting the broker, or select **Retry connection** if the
 If the broker was started with `--state DIR`, use the same directory when launching the desk. Passing `--state` selects external broker mode and disables desktop workspace startup. Quit the desk before relaunching with new arguments.
 
 ```sh
-open './desktop/build/Agent Security.app' --args --state "$HOME/.agent-security-pr43"
+open './desktop/build/Purrmit.app' --args --state "$HOME/.agent-security-pr43"
 ```
 
 Run the desktop bridge tests with `(cd desktop && go test ./...)`.

@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 npm --prefix frontend ci
 npm --prefix frontend run build
 
-app="$PWD/build/Agent Security.app"
+app="$PWD/build/Purrmit.app"
 mkdir -p "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/Info.plist"
 

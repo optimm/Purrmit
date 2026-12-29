@@ -146,7 +146,7 @@ static void onMainQueue(dispatch_block_t work) {
     [_item.menu itemWithTag:ConnectionItemTag].title = description;
     [_accessItem.submenu itemWithTag:ConnectionItemTag].title = description;
     _item.button.title = _connected ? count : @"!";
-    NSString *accessibilityLabel = [@"Agent Security, " stringByAppendingString:description];
+    NSString *accessibilityLabel = [@"Purrmit, " stringByAppendingString:description];
     _item.button.toolTip = accessibilityLabel;
     [_item.button setAccessibilityLabel:accessibilityLabel];
 }
@@ -257,7 +257,7 @@ static BOOL systemAllowsAlerts(UNNotificationSettings *settings) {
                 return;
             }
             UNMutableNotificationContent *content = [UNMutableNotificationContent new];
-            content.title = @"Agent Security";
+            content.title = @"Purrmit";
             content.body = @"An approval is waiting for review.";
             UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:self->_notificationIdentifier
                                                                                   content:content trigger:nil];

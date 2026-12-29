@@ -67,7 +67,7 @@ declare global {
 
 export async function manageAppKey(method: KeyOperation, id: string): Promise<void> {
   const bridge = window.go?.main?.App;
-  if (!bridge?.[method]) throw new Error('Open Agent Security in its native desktop window.');
+  if (!bridge?.[method]) throw new Error('Open Purrmit in its native desktop window.');
   await bridge[method](id);
 }
 
@@ -82,7 +82,7 @@ export async function brokerFlag(method: 'SetupAvailable' | 'ManagedOffline'): P
 
 export async function call<K extends keyof Bridge>(method: K, ...args: Parameters<Bridge[K]>): Promise<Response> {
   const bridge = window.go?.main?.App;
-  if (!bridge?.[method]) throw new Error('Open Agent Security in its native desktop window.');
+  if (!bridge?.[method]) throw new Error('Open Purrmit in its native desktop window.');
   // The method name and its arguments are tied by the generic signature above.
   const invoke = bridge[method] as (...values: Parameters<Bridge[K]>) => Promise<string>;
   return JSON.parse(await invoke.apply(bridge, args)) as Response;
