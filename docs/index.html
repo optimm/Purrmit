@@ -3,117 +3,127 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Review and limit an agent’s access to a GitHub pull request. Try Purrmit’s offline demo.">
-<title>Purrmit — Scoped access for GitHub pull requests</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317233f'/%3E%3Cpath d='M7 6l6 4a16 16 0 0 1 6 0l6-4v10c0 5-4 8-9 11-5-3-9-6-9-11Z' fill='none' stroke='%239cf5cf' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='m11 16 4 4 6-7' fill='none' stroke='%239cf5cf' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="description" content="Let an AI agent check a GitHub pull request without handing over your keys. Try Purrmit’s interactive offline demo.">
+<title>Purrmit — Give agents access without sharing keys</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23161222'/%3E%3Cpath d='M7 6l6 4a16 16 0 0 1 6 0l6-4v10c0 5-4 8-9 11-5-3-9-6-9-11Z' fill='none' stroke='%23b8f6c9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='m11 16 4 4 6-7' fill='none' stroke='%23b8f6c9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root {
   color-scheme: light;
-  --paper: #f2f4f1;
-  --grid: #dce4df;
-  --rule: #c6d1cb;
-  --ink: #17233f;
-  --muted: #4d5c70;
-  --indigo: #4939cc;
-  --mint: #9cf5cf;
-  --navy: #111c36;
-  --pale: #f0f3ff;
-  --dim: #abb9d6;
-  --line: #344363;
+  --paper: #faf7ef;
+  --ink: #161222;
+  --muted: #565064;
+  --rule: #dcd5ca;
+  --violet: #542caa;
+  --lavender: #e1d3ff;
+  --mint: #b8f6c9;
+  --dark: #1c142b;
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
-a { color: inherit; text-underline-offset: .25em; }
-a:hover { color: var(--indigo); }
-:focus-visible { outline: 3px solid #7461ff; outline-offset: 4px; }
+h1, h2, h3, p, figure { margin: 0; }
+a { color: inherit; text-underline-offset: .24em; }
+a:hover { color: var(--violet); }
+:focus-visible { outline: 3px solid #8e57ed; outline-offset: 4px; }
 button { font: inherit; cursor: pointer; }
-button:disabled { cursor: default; opacity: .55; }
+button:disabled { cursor: default; opacity: .48; }
 [hidden] { display: none !important; }
-.wrap { width: min(1152px, calc(100% - 48px)); margin-inline: auto; }
-.top, .footer-inner { display: flex; justify-content: space-between; align-items: center; gap: 1rem 2rem; flex-wrap: wrap; }
-.top { min-height: 76px; padding-block: 12px; }
-.brand { display: inline-flex; gap: .7rem; align-items: center; font-weight: 750; letter-spacing: -.035em; text-decoration: none; font-size: 1.2rem; }
-.brand svg { width: 34px; height: 34px; }
-nav { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.65rem; font-size: .91rem; }
+.wrap { width: min(1200px, calc(100% - 80px)); margin-inline: auto; }
+.top, .footer-inner { display: flex; justify-content: space-between; align-items: center; gap: .8rem 1.8rem; flex-wrap: wrap; }
+.top { min-height: 81px; padding-block: 12px; border-bottom: 1px solid var(--rule); }
+.brand { display: inline-flex; gap: .62rem; align-items: center; font-weight: 800; letter-spacing: -.045em; text-decoration: none; font-size: 1.37rem; }
+.brand svg { width: 35px; height: 35px; }
+nav { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem clamp(.9rem, 2.8vw, 2.3rem); font-size: .93rem; font-weight: 650; }
 nav a { text-decoration: none; }
 nav a:hover { text-decoration: underline; }
-.repo-link { display: inline-flex; align-items: center; gap: .35rem; font-weight: 700; }
-.repo-link span { color: var(--indigo); }
-.hero {
-  border-block: 1px solid var(--rule);
-  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-.hero-inner { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1fr); gap: clamp(26px, 5vw, 76px); align-items: center; padding-block: clamp(36px, 5vw, 64px); }
-h1, h2, h3, p { margin: 0; }
-h1 { font-size: clamp(3rem, 5.95vw, 5.35rem); line-height: .99; letter-spacing: -.045em; word-spacing: .02em; font-weight: 800; }
-h1 span { color: var(--indigo); }
-h2 { font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -.06em; line-height: 1.03; }
-h3 { font-size: 1.16rem; line-height: 1.25; letter-spacing: -.03em; }
-.lede { max-width: 39ch; margin: 1.35rem 0 1.8rem; color: var(--muted); font-size: clamp(1.04rem, 1.65vw, 1.22rem); }
-.label, code, .console-meta, .limits, .copy, .caption { font-family: var(--mono); }
-.label { display: block; font-size: .73rem; font-weight: 700; letter-spacing: .085em; text-transform: uppercase; }
-.hero-copy > .label { color: var(--indigo); margin-bottom: .8rem; }
-.command { display: flex; align-items: center; width: fit-content; max-width: 100%; gap: .8rem; padding: .35rem; padding-left: .8rem; border: 1px solid var(--rule); border-radius: 7px; background: #fff; }
-.command code { font-size: .83rem; overflow-wrap: anywhere; }
-.copy { color: var(--pale); background: var(--indigo); border: 0; border-radius: 4px; min-height: 38px; padding: .35rem .7rem; font-size: .75rem; white-space: nowrap; }
-.copy:hover { background: #382ab1; }
-.caption { margin-top: .6rem; font-size: .73rem; color: var(--muted); }
-.console { overflow: hidden; border: 1px solid #243353; border-radius: 18px; background: var(--navy); color: var(--pale); box-shadow: 8px 10px 0 #d8d6f3, 0 18px 37px #15234420; }
-.console-top { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .35rem 1rem; padding: .9rem 1.2rem; border-bottom: 1px solid var(--line); color: var(--dim); }
+.repo-link { border: 1px solid var(--rule); border-radius: 999px; padding: .45rem .87rem; }
+.hero-inner { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: clamp(34px, 5vw, 74px); align-items: center; padding-block: clamp(45px, 7vw, 100px); }
+h1, h2 { font-weight: 780; }
+h1 { font-size: clamp(3.45rem, 5.65vw, 5.55rem); line-height: .98; letter-spacing: -.045em; text-wrap: balance; }
+h1 span { color: var(--violet); }
+h2 { font-size: clamp(2.35rem, 4.4vw, 4rem); letter-spacing: -.045em; line-height: 1.02; text-wrap: balance; }
+h3 { font-size: 1.31rem; line-height: 1.2; letter-spacing: -.04em; }
+.lede { max-width: 44ch; margin: 1.35rem 0 1.6rem; color: var(--muted); font-size: clamp(1.05rem, 1.55vw, 1.24rem); }
+.hero-actions { display: flex; align-items: center; gap: 1rem 1.3rem; flex-wrap: wrap; }
+.primary { display: inline-flex; align-items: center; gap: .8rem; padding: .74rem 1.06rem; background: var(--mint); border: 1px solid var(--ink); border-radius: 9px; box-shadow: 3px 3px 0 var(--ink); color: var(--ink); font-weight: 750; text-decoration: none; }
+.primary:hover { color: var(--ink); background: #d7ffe1; }
+.secondary { font-weight: 700; }
+.hero-art { border: 1px solid var(--ink); border-radius: 21px; background: var(--ink); box-shadow: 9px 9px 0 var(--lavender); overflow: hidden; }
+.hero-art img { display: block; width: 100%; height: auto; }
+.section { padding-block: clamp(48px, 7vw, 92px); }
+.demo { background: var(--lavender); border-block: 1px solid #c5b3e9; }
+.demo-inner { display: grid; grid-template-columns: minmax(0, .82fr) minmax(0, 1fr); gap: clamp(30px, 7vw, 100px); align-items: center; }
+.demo-copy p { margin-top: .9rem; max-width: 42ch; color: var(--muted); font-size: 1.08rem; }
+.console { overflow: hidden; border: 1px solid var(--dark); border-radius: 17px; background: var(--dark); color: #fff9ff; box-shadow: 6px 6px 0 #a48bc9; }
+.console-top { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .35rem 1rem; padding: .9rem 1.35rem; border-bottom: 1px solid #514160; color: #ded1eb; font-weight: 650; font-size: .88rem; }
 .sim { color: var(--mint); }
-.sim::before { content: ""; display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; margin-right: .45rem; vertical-align: .1em; }
-.console-art { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: contain; background: #141f3c; border-bottom: 1px solid var(--line); }
-.console-body { padding: 1.15rem 1.2rem 1.25rem; }
+.sim::before { content: ""; display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; margin-right: .45rem; vertical-align: .13em; }
+.console-body { padding: 1.25rem 1.35rem 1.4rem; }
 .console-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .7rem; }
-.console h2 { font-size: clamp(1.4rem, 3.1vw, 2.1rem); letter-spacing: -.045em; }
-.console-meta { color: var(--dim); font-size: .75rem; }
-.limits { display: grid; grid-template-columns: 1.7fr 1fr 1fr; margin: 1rem 0; padding: .8rem 0; gap: .7rem; border-block: 1px solid var(--line); font-size: .78rem; }
-.limits dt { color: var(--dim); margin-bottom: .2rem; }
+.console h3 { font-size: clamp(1.4rem, 3vw, 1.9rem); }
+.console h3 span { color: #ded1eb; font-size: .68em; white-space: nowrap; }
+#request-state { color: #ded1eb; font-size: .86rem; }
+.limits { display: grid; grid-template-columns: 1.75fr 1fr 1fr; margin: 1rem 0; padding: .8rem 0; gap: .6rem; border-block: 1px solid #514160; font-size: .9rem; }
+.limits dt { color: #ded1eb; margin-bottom: .2rem; font-size: .81rem; }
 .limits dd { margin: 0; }
-.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-.actions button { border: 1px solid #697999; border-radius: 5px; min-height: 44px; padding: .48rem .88rem; font-weight: 700; background: transparent; color: var(--pale); }
-.actions button:hover:enabled { background: #253451; }
-.actions .approve { color: var(--navy); background: var(--mint); border-color: var(--mint); }
-.actions .approve:hover:enabled { background: #cafbe5; }
-.receipt { min-height: 4.3rem; margin-top: .85rem; padding: .7rem .85rem; background: #1c2a4a; border-left: 3px solid #a598ff; }
-.receipt .label { color: var(--mint); }
-.receipt p { font-size: .83rem; color: var(--dim); }
-.section { padding-block: clamp(37px, 6vw, 74px); }
-.section h2 { margin-bottom: 1.4rem; }
-.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; padding: 0; margin: 0; list-style: none; }
-.cards > * { padding: 1.15rem; background: #fafbf9; border: 1px solid var(--rule); border-top: 2px solid #887aea; border-radius: 0 0 6px 6px; }
+.actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+.actions button { border: 1px solid #8c7d9d; border-radius: 7px; min-height: 44px; padding: .42rem .95rem; font-weight: 700; background: transparent; color: #fff9ff; }
+.actions button:hover:enabled { background: #493759; }
+.actions .approve { color: var(--dark); background: var(--mint); border-color: var(--mint); }
+.actions .approve:hover:enabled { background: #d7ffe1; }
+.receipt { min-height: 4.4rem; margin-top: .95rem; padding: .65rem .85rem; background: #30213e; border-left: 3px solid #c9aaff; }
+.receipt strong { display: block; color: var(--mint); font-size: .86rem; }
+.receipt p { margin-top: .13rem; font-size: .89rem; color: #eee3f6; }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; padding: 0; margin: 1.75rem 0 0; list-style: none; }
+.cards li { padding-top: .9rem; border-top: 2px solid var(--violet); }
 .cards p, .setup p { color: var(--muted); margin-top: .55rem; }
-#capabilities { border-block: 1px solid var(--rule); background: #e9eeeb; }
-.setup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.4rem 3rem; }
-.setup h2 { margin-bottom: .7rem; }
-pre { padding: .85rem 1rem; overflow-x: auto; background: var(--navy); color: var(--mint); border-radius: 6px; font-size: .82rem; }
+.setup-section { border-block: 1px solid var(--rule); background: #f1ebe0; }
+.setup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1.6rem; }
+.setup article { background: var(--paper); border: 1px solid var(--rule); border-radius: 13px; padding: clamp(1rem, 2.5vw, 1.7rem); }
+code { font-family: var(--mono); }
+.command, pre { background: var(--dark); color: var(--mint); border-radius: 8px; font-size: .83rem; }
+.command { display: flex; align-items: center; width: 100%; gap: .7rem; padding: .45rem; padding-left: .8rem; margin-top: 1rem; }
+.command code { overflow-wrap: anywhere; flex: 1; }
+.copy { color: #fff9ff; background: #4a3664; border: 0; border-radius: 5px; min-height: 38px; padding: .35rem .7rem; font-size: .8rem; white-space: nowrap; }
+.copy:hover:enabled { background: #624783; }
+.setup .caption { font-size: .83rem; }
+pre { padding: .85rem .8rem; overflow-x: auto; }
+.faq { display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1fr); gap: 1.5rem clamp(24px, 7vw, 100px); }
+.questions { border-top: 1px solid var(--rule); }
+details { border-bottom: 1px solid var(--rule); padding: .86rem 0; }
+summary { cursor: pointer; font-weight: 750; }
+details p { margin: .45rem 0 .15rem 1rem; color: var(--muted); }
 footer { border-top: 1px solid var(--rule); }
-.footer-inner { min-height: 70px; padding-block: 12px; font-size: .86rem; }
-@media (max-width: 760px) {
-  .hero-inner, .setup { grid-template-columns: minmax(0, 1fr); }
-  .hero-copy { max-width: 34rem; }
-  .cards { grid-template-columns: minmax(0, 1fr); }
+.footer-inner { min-height: 74px; padding-block: 12px; font-size: .88rem; }
+@media (max-width: 850px) {
+  .wrap { width: calc(100% - 48px); }
+  .hero-inner, .demo-inner { gap: 30px; }
+  h1 { font-size: clamp(2.6rem, 6.4vw, 4.45rem); }
 }
-@media (max-width: 400px) {
+@media (max-width: 660px) {
+  .hero-inner, .demo-inner, .setup, .faq, .cards { grid-template-columns: minmax(0, 1fr); }
+  .hero-copy { max-width: 34rem; }
+  h1 { font-size: clamp(2.85rem, 10.4vw, 4.75rem); text-wrap: initial; }
+  .hero-art { margin-right: 7px; }
+  .console { margin-right: 5px; }
+}
+@media (max-width: 420px) {
   .wrap { width: calc(100% - 32px); }
-  nav { gap: .5rem .85rem; font-size: .85rem; }
-  h1 { font-size: clamp(2.5rem, 12vw, 3rem); }
-  .console-top, .console-body { padding-inline: .8rem; }
+  nav { gap: .5rem .76rem; font-size: .85rem; }
+  .console-top, .console-body { padding-inline: .83rem; }
 }
 </style>
 </head>
 <body id="top">
 <header class="top wrap">
   <a class="brand" href="#top">
-    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#17233f"/><path d="M7 6l6 4a16 16 0 0 1 6 0l6-4v10c0 5-4 8-9 11-5-3-9-6-9-11Zm-5 11 4 4 6-7" fill="none" stroke="#9cf5cf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#161222"/><path d="M7 6l6 4a16 16 0 0 1 6 0l6-4v10c0 5-4 8-9 11-5-3-9-6-9-11Zm4 10 4 4 6-7" fill="none" stroke="#b8f6c9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     Purrmit
   </a>
   <nav aria-label="Main">
     <a href="#how">How it works</a>
-    <a href="#capabilities">Capabilities</a>
     <a href="#setup">Setup</a>
+    <a href="#faq">FAQ</a>
     <a class="repo-link" href="https://github.com/optimm/Purrmit">GitHub <span aria-hidden="true">↗</span></a>
   </nav>
 </header>
@@ -121,27 +131,37 @@ footer { border-top: 1px solid var(--rule); }
   <section class="hero" aria-labelledby="headline">
     <div class="wrap hero-inner">
       <div class="hero-copy">
-        <span class="label">Scoped GitHub access</span>
-        <h1 id="headline">Give agents access <span>without sharing keys.</span></h1>
-        <p class="lede">Approve read access to one GitHub pull request and its check results. Set a deadline and a shared request cap, and revoke access when the work is done.</p>
-        <div class="command">
-          <code id="demo-command">go run ./cmd/agent-security demo</code>
-          <button class="copy" type="button" id="copy" aria-label="Copy demo command" disabled>Copy</button>
+        <h1 id="headline">Let AI agents work <span>without handing over your keys.</span></h1>
+        <p class="lede">Purrmit lets you choose what an AI agent can do. Give it five minutes to see which GitHub checks failed. It can’t merge the pull request or see your key.</p>
+        <div class="hero-actions">
+          <a class="primary" href="#demo">Try the approval demo <span aria-hidden="true">↓</span></a>
+          <a class="secondary" href="#setup">Run it locally</a>
         </div>
-        <p class="caption" id="copy-status" aria-live="polite">Run from the repository root with Go 1.24+.</p>
+      </div>
+      <figure class="hero-art">
+        <img src="assets/purrmit.png" width="1536" height="1024" alt="Purrmit’s tuxedo cat presses a glowing approval button beside a vault." fetchpriority="high">
+      </figure>
+    </div>
+  </section>
+
+  <section class="section demo" id="demo" aria-labelledby="demo-heading">
+    <div class="wrap demo-inner">
+      <div class="demo-copy">
+        <h2 id="demo-heading">Would you let this agent look?</h2>
+        <p>An agent wants to see which checks passed or failed. Here’s what it’s asking to see and how long it’ll have access.</p>
+        <p>Try either decision with sample data. No account or credentials needed.</p>
       </div>
       <article class="console" aria-labelledby="sample">
-        <div class="console-top label"><span>Access desk / approval</span><span class="sim">Offline simulation</span></div>
-        <img class="console-art" src="assets/purrmit.png" width="1536" height="1024" alt="A tuxedo cat guards a secure vault." fetchpriority="high">
+        <div class="console-top"><span>Access request</span><span class="sim">Offline demo</span></div>
         <div class="console-body">
           <div class="console-heading">
-            <h2 id="sample">acme/widget <span class="console-meta">PR #42</span></h2>
-            <span class="console-meta" id="request-state">Awaiting decision</span>
+            <h3 id="sample">acme/widget <span>PR #42</span></h3>
+            <span id="request-state">Awaiting decision</span>
           </div>
           <dl class="limits">
-            <div><dt>Scope</dt><dd>PR and checks · read</dd></div>
-            <div><dt>Lifetime</dt><dd>5 minutes</dd></div>
-            <div><dt>Shared cap</dt><dd>4 requests</dd></div>
+            <div><dt>Can read</dt><dd>PR and check results</dd></div>
+            <div><dt>Time limit</dt><dd>5 minutes</dd></div>
+            <div><dt>Request limit</dt><dd>4 total</dd></div>
           </dl>
           <div class="actions">
             <button class="approve" type="button" id="approve" disabled>Approve</button>
@@ -149,8 +169,8 @@ footer { border-top: 1px solid var(--rule); }
             <button type="button" id="reset" hidden>Reset</button>
           </div>
           <div class="receipt" role="status" aria-atomic="true">
-            <span class="label" id="receipt-title">Sample receipt</span>
-            <p id="receipt-body">Choose a decision to preview its receipt. No live requests are made.</p>
+            <strong id="receipt-title">Sample receipt</strong>
+            <p id="receipt-body">Choose Approve or Deny to see what Purrmit records.</p>
           </div>
           <noscript><p>Enable JavaScript to try the sample decision.</p></noscript>
         </div>
@@ -160,35 +180,52 @@ footer { border-top: 1px solid var(--rule); }
 
   <section class="section wrap" id="how">
     <h2>How it works</h2>
-    <ol class="cards">
-      <li><h3>Preview the plan</h3><p>Review the roles, visible fields, deadline, request cap and changes to requested permissions.</p></li>
-      <li><h3>Decide on access</h3><p>Approve or deny the exact plan. The broker enforces the approved scope and counts data requests across workers.</p></li>
-      <li><h3>Review and revoke</h3><p>Inspect the receipt for decisions and request usage. Revoke the grant to stop further access.</p></li>
+    <ol class="cards" role="list">
+      <li><h3>See what the agent wants</h3><p>Review which pull request it wants to read, what data it can see, and how many requests it can make before time runs out.</p></li>
+      <li><h3>Approve or deny it</h3><p>Purrmit makes permitted requests on the agent’s behalf. If several agents share an approval, they share its request limit.</p></li>
+      <li><h3>See what happened</h3><p>The receipt shows who approved access and how many requests were used. You can stop further access at any time.</p></li>
     </ol>
   </section>
-  <section class="section" id="capabilities">
+
+  <section class="section setup-section" id="setup" aria-labelledby="setup-heading">
     <div class="wrap">
-      <h2>Controls in the Access desk</h2>
-      <div class="cards">
-        <article><h3>Vault</h3><p>Store and verify a GitHub App private key locally in macOS Keychain. Live access requires separate pilot setup.</p></article>
-        <article><h3>Profiles</h3><p>Save request templates for roles, check access, lifetime and request cap. Review the resulting plan each time.</p></article>
-        <article><h3>Receipts</h3><p>See approvals, decisions, shared usage and revocations. The ledger leaves out upstream response payloads.</p></article>
+      <h2 id="setup-heading">Run Purrmit locally</h2>
+      <div class="setup">
+        <article>
+          <h3>Try the terminal demo</h3>
+          <p>Install Go 1.24 or later and run this from the repository root. The <code>agent-security</code> command reads a sample pull request and its checks, then shows a denied merge and the final receipt.</p>
+          <div class="command">
+            <code id="demo-command">go run ./cmd/agent-security demo</code>
+            <button class="copy" type="button" id="copy" aria-label="Copy demo command" disabled>Copy</button>
+          </div>
+          <p class="caption" id="copy-status" aria-live="polite">Runs offline with sample data.</p>
+        </article>
+        <article>
+          <h3>Build the macOS app</h3>
+          <p>Install Go 1.26 or later, Node.js 22.12 or later, and the Xcode Command Line Tools. Run these from the repository root.</p>
+          <pre><code>./desktop/build-macos.sh
+open './desktop/build/Purrmit.app'</code></pre>
+          <p>Start with an offline workspace. To read from GitHub, follow the <a href="https://github.com/optimm/Purrmit#opt-in-macos-github-pilot">opt-in macOS pilot guide</a>.</p>
+        </article>
       </div>
     </div>
   </section>
-  <section class="section wrap setup" id="setup" aria-label="Setup">
-    <div>
-      <h2>Run the demo</h2>
-      <p>With Go 1.24 or later, run from the repository root. The demo uses fake GitHub data and runs offline without credentials.</p>
-      <pre><code>go run ./cmd/agent-security demo</code></pre>
-      <p>Follow the pull request read, paginated checks, denied merge attempt and final receipt.</p>
-    </div>
-    <div>
-      <h2>Build for macOS</h2>
-      <p>Install Go 1.26+, Node.js 22.12+ and the Xcode Command Line Tools, then run from the repository root.</p>
-      <pre><code>./desktop/build-macos.sh
-open './desktop/build/Purrmit.app'</code></pre>
-      <p>Start an offline workspace in the desk. For live read access, see the <a href="https://github.com/optimm/Purrmit#readme">opt-in macOS GitHub App pilot</a> in the repository README.</p>
+
+  <section class="section wrap faq" id="faq" aria-labelledby="faq-heading">
+    <h2 id="faq-heading">Common questions</h2>
+    <div class="questions">
+      <details>
+        <summary>Do I need an account or a key for the demo?</summary>
+        <p>Both demos use sample data. You can try them without a GitHub account, key, or token.</p>
+      </details>
+      <details>
+        <summary>Can I use Purrmit with any credential?</summary>
+        <p>Purrmit supports a dedicated GitHub App key for its live pilot. That key stays in macOS Keychain, where the trusted Purrmit process can use it on the agent’s behalf.</p>
+      </details>
+      <details>
+        <summary>What services and actions are supported?</summary>
+        <p>GitHub is the first supported service. The opt-in macOS pilot reads a pull request and its check results from one configured repository. The pilot uses scripted agents and allows read access only.</p>
+      </details>
     </div>
   </section>
 </main>
@@ -225,7 +262,7 @@ function decide(approved) {
   requestState.textContent = approved ? 'Approved' : 'Denied';
   receiptTitle.textContent = approved ? 'Sample receipt · Approved' : 'Sample receipt · Denied';
   receiptBody.textContent = approved
-    ? 'Read access approved for 5 minutes. 0 of 4 shared requests used.'
+    ? 'The agent can read PR #42 and its check results for 5 minutes. 0 of 4 requests used.'
     : 'No access granted. No requests used.';
   reset.hidden = false;
   reset.focus();
@@ -237,7 +274,7 @@ deny.addEventListener('click', () => decide(false));
 reset.addEventListener('click', () => {
   requestState.textContent = 'Awaiting decision';
   receiptTitle.textContent = 'Sample receipt';
-  receiptBody.textContent = 'Choose a decision to preview its receipt. No live requests are made.';
+  receiptBody.textContent = 'Choose Approve or Deny to see what Purrmit records.';
   approve.disabled = deny.disabled = false;
   approve.focus();
   reset.hidden = true;
