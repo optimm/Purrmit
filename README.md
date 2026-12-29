@@ -124,7 +124,7 @@ open './desktop/build/Purrmit.app' --args --state "$HOME/.agent-security-pr43"
 
 Run the desktop bridge tests with `(cd desktop && go test ./...)`.
 
-### Reuse access limits with a profile
+### Reuse GitHub access limits with a profile
 
 Open **Profiles** and choose **New profile**. Give the template a unique name of up to 32 characters. Start with a lowercase letter and use lowercase letters, digits, and hyphens. Choose human-only access for direct reads or delegated workers for agent execution. Then set whether the template allows check results, its maximum lifetime, and its shared request cap. A workspace holds up to 16 profiles.
 
@@ -168,7 +168,7 @@ The vault accepts 1 to 4096 bytes and strips one final LF or CRLF. Adding a name
 
 On macOS, build the CLI and [store a dedicated OpenAI API key](#store-a-local-secret-from-the-cli) using the same trusted `purrmit` executable. The pilot requires an OpenAI key beginning with `sk-`. The CLI uses its creator access to read the named item from the default Keychain. Use a public name such as `openai-models`.
 
-Configure your local MCP client to run `./bin/purrmit agent models NAME --cap 3 --duration 5m` over stdio, replacing `NAME` with the public name. Use the absolute executable path if the client starts outside the checkout. For clients that use `mcpServers` configuration:
+To use the manual approval flow, configure your local MCP client to run `./bin/purrmit agent models NAME --cap 3 --duration 5m` over stdio, replacing `NAME` with the public credential name. Use the absolute executable path if the client starts outside the checkout. For clients that use `mcpServers` configuration:
 
 ```json
 {
@@ -184,6 +184,22 @@ Configure your local MCP client to run `./bin/purrmit agent models NAME --cap 3 
 The client discovers one tool, `openai.models.list`, which takes empty arguments. The first call prompts the active macOS console user for approval. The native dialog times out after 30 seconds. Approval grants access to the connected stdio client for this process. Client-supplied names and metadata do not verify its identity. You can set a cap of 1 to 10 upstream attempts, including failures, and a duration from 1 second to 15 minutes. Access ends when the cap is consumed, the approval expires, or the process stops. A denial ends the MCP session, including a denial after a failed upstream attempt. Terminate the MCP process to end an active session immediately, including after removing its Keychain item.
 
 The CLI sends the key only to OpenAI on the fixed `GET https://api.openai.com/v1/models` request, and returns only model IDs to the client. The key stays outside the agent's configuration and tool results. Stdout carries MCP messages. Per-decision metadata goes to stderr on a best-effort basis. Records can be dropped if the reader falls behind. The session creates no durable receipt. Run the CLI and client on a trusted host. The stdio connection provides no sandbox for a client that can act directly on the host. This pilot has offline test coverage. Live OpenAI and Keychain access remain unverified.
+
+### Reuse OpenAI model-listing limits in Codex CLI
+
+In the desktop app, open **Profiles** and choose **New agent profile**. Agent profiles work without a connected workspace broker. Enter a unique profile name using the same naming rules as the Vault. Select the public name of an OpenAI API key added with the trusted Purrmit CLI. Keys created through desktop Vault use the desktop’s Keychain creator access controls. Set a cap of 1 to 10 upstream attempts and a lifetime of 1 to 15 minutes. Saving records these settings under `~/.purrmit/profiles` and grants no access.
+
+Add this MCP server to `~/.codex/config.toml`, replacing the executable path with the absolute path to the same Purrmit CLI that added the credential. Use the saved profile name as the sole argument after `agent profile`.
+
+```toml
+[mcp_servers.openai_models]
+command = "/absolute/path/to/bin/purrmit"
+args = ["agent", "profile", "codex-models"]
+```
+
+Purrmit verifies that a signed Codex CLI process is its direct parent. Configure it to launch the executable directly, without a shell or wrapper. This verifies the launcher’s identity. Individual agents or conversations share that launcher identity. The profile fixes the credential, action, cap, and lifetime. The command accepts no overrides, and the first tool call in each MCP session requires native approval.
+
+Purrmit rechecks the launcher and saved profile before dispatch. Removing a profile through the desktop’s native confirmation stops subsequent checks from authorizing a dispatch. Requests already in flight can still complete. The profile applies only to `purrmit agent profile NAME`. The manual `purrmit agent models` command has its own approval flow.
 
 ## Run the Docker isolation and MCP probe
 

@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { changeCredential, errorText, listCredentials } from './control';
+import { changeCredential, errorText, listCredentials, localNamePattern } from './control';
 import { Badge, Card, Icon } from './ui';
-
-const credentialName = /^[a-z][a-z0-9_-]{0,62}$/;
 
 export function LocalCredentials({active}: {active: boolean}) {
   const [name, setName] = useState('');
@@ -11,7 +9,7 @@ export function LocalCredentials({active}: {active: boolean}) {
   const [busy, setBusy] = useState('');
   const [feedback, setFeedback] = useState<{message: string; error?: boolean} | null>(null);
   const pending = useRef(false);
-  const validName = credentialName.test(name);
+  const validName = localNamePattern.test(name);
 
   const load = useCallback(async () => {
     setLoadError('');
@@ -40,7 +38,7 @@ export function LocalCredentials({active}: {active: boolean}) {
   }, [active, refresh]);
 
   async function change(method: 'AddCredential' | 'RemoveCredential', target: string) {
-    if (pending.current || !credentialName.test(target)) return;
+    if (pending.current || !localNamePattern.test(target)) return;
     const adding = method === 'AddCredential';
     pending.current = true;
     setBusy(adding ? 'add' : `remove:${target}`);

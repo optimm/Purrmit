@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { AgentProfiles } from './agent-profiles';
 import { Approvals } from './approvals';
 import { brokerFlag, call, errorText, scopeText, type AccessProfile, type AppConfig, type Overview, type Preview } from './control';
 import { Badge, Card, Empty, Heading, Icon, Repo } from './ui';
@@ -329,7 +330,7 @@ function App() {
     </aside>
     <main className="content">
       <header className="topline">
-        <span className="eyebrow">{!overview && setupAvailable && view !== 'vault' ? 'Workspace setup' : <>{views[view].section} <span aria-hidden="true">/</span> {views[view].label}</>}</span>
+        <span className="eyebrow">{!overview && setupAvailable && view !== 'vault' && view !== 'profiles' ? 'Workspace setup' : <>{views[view].section} <span aria-hidden="true">/</span> {views[view].label}</>}</span>
         <div className="top-actions">
           <Badge tone={connected ? app ? 'green' : 'amber' : 'neutral'}>{connected ? app ? 'GitHub App' : managedOffline ? 'Offline workspace' : 'Offline broker' : connecting ? 'Connecting' : starting ? 'Starting' : 'Disconnected'}</Badge>
           <button type="button" className="btn icon-button" aria-label="Refresh workspace" title="Refresh workspace" disabled={connecting || starting || !!operation || !!readID || menuReview === 'refreshing'} onClick={() => void refresh(true)}><Icon name="refresh"/></button>
@@ -338,7 +339,14 @@ function App() {
       <div className="view" ref={viewport}>
         <div className="page">
           <div hidden={view !== 'vault'}><Vault active={view === 'vault'} app={app} policy={overview?.Policy}/></div>
-          {view === 'vault' ? null : !overview ? connecting ? <Empty title="Connecting to the broker">Loading workspace policy and receipts.</Empty> :
+          {view === 'profiles' && <>
+            <Heading kicker="Reusable limits" title="Profiles"/>
+            <AgentProfiles/>
+            {!overview && <Card title="GitHub access profiles">
+              <p className="sub">{connecting ? 'Connecting to the workspace broker…' : 'Connect to a GitHub workspace broker to manage its access profiles.'}</p>
+            </Card>}
+          </>}
+          {view === 'vault' || (view === 'profiles' && !overview) ? null : !overview ? connecting ? <Empty title="Connecting to the broker">Loading workspace policy and receipts.</Empty> :
             setupAvailable ? <WorkspaceSetup starting={starting} error={setupError} start={() => void startOffline()} retry={() => void refresh(true)}/> :
             <Empty title="Broker disconnected">
               <p>{connectionError || 'The access desk could not load the broker.'}</p>

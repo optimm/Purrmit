@@ -18,6 +18,7 @@ type modelGrant struct {
 	name     string
 	cap      int
 	duration time.Duration
+	profile  *modelProfile
 }
 
 func parseModelGrant(args []string) (modelGrant, error) {
@@ -48,7 +49,11 @@ func parseModelGrant(args []string) (modelGrant, error) {
 }
 
 func (grant modelGrant) approvalMessage() string {
-	return fmt.Sprintf("Keychain vault name: %s\n\nAllow openai.models.list (GET https://api.openai.com/v1/models) up to %d time(s) within %s.\n\nPurrmit will send this key to OpenAI. Select only a dedicated OpenAI key.\n\nThe connected stdio client will receive OpenAI model IDs. The client's identity is unverified.", grant.name, grant.cap, grant.duration)
+	message := fmt.Sprintf("Keychain vault name: %s\n\nAllow openai.models.list (GET https://api.openai.com/v1/models) up to %d time(s) within %s.\n\nPurrmit will send this key to OpenAI. Select only a dedicated OpenAI key.", grant.name, grant.cap, grant.duration)
+	if grant.profile != nil {
+		return fmt.Sprintf("Agent profile: %s\nVerified launcher: OpenAI Codex CLI (direct parent)\n\n%s\n\nThe connected stdio client will receive OpenAI model IDs.", grant.profile.snapshot.Name, message)
+	}
+	return message + "\n\nThe connected stdio client will receive OpenAI model IDs. The client's identity is unverified."
 }
 
 type modelLister interface {
@@ -120,12 +125,21 @@ func (s *modelSession) call(ctx context.Context, stop context.CancelFunc) mcp.Re
 		return s.deny(s.closedFor)
 	}
 	if s.grantCtx == nil {
+		if !s.profileCurrent() {
+			return s.deny(s.closedFor)
+		}
 		if !s.approve(ctx, s.grant) || ctx.Err() != nil {
 			s.closedFor = "approval_denied"
 			return s.deny(s.closedFor)
 		}
 		s.grantCtx, s.stopGrant = context.WithTimeout(ctx, s.grant.duration)
 		s.stopExpiry = context.AfterFunc(s.grantCtx, stop)
+		if !s.profileCurrent() {
+			return s.deny(s.closedFor)
+		}
+		if s.grantCtx.Err() != nil {
+			return s.deny(s.cancellationReason())
+		}
 		s.log("approved", "")
 		s.reader = openModelLister(s.grantCtx, s.grant.name, s.open)
 		if s.grantCtx.Err() != nil {
@@ -135,6 +149,9 @@ func (s *modelSession) call(ctx context.Context, stop context.CancelFunc) mcp.Re
 			s.closedFor = "vault_unavailable"
 			return s.deny(s.closedFor)
 		}
+	}
+	if !s.profileCurrent() {
+		return s.deny(s.closedFor)
 	}
 	if s.grantCtx.Err() != nil {
 		return s.deny(s.cancellationReason())
@@ -156,6 +173,18 @@ func (s *modelSession) call(ctx context.Context, stop context.CancelFunc) mcp.Re
 	}
 	s.log("allowed", "")
 	return mcp.Result{Decision: "allowed", Data: ids}
+}
+
+func (s *modelSession) profileCurrent() bool {
+	if s.grant.profile == nil {
+		return true
+	}
+	s.closedFor = s.grant.profile.denial()
+	if s.closedFor != "" {
+		s.closeReader()
+		return false
+	}
+	return true
 }
 
 func (s *modelSession) cancellationReason() string {

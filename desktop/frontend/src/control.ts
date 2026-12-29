@@ -30,6 +30,10 @@ export type ReadResult = {
 type RunStatus = { state: string; roles: List<string>; reason?: string; preview?: Preview };
 export type Grant = { Receipt: Receipt; HumanOnly: boolean; Run?: RunStatus | null };
 export type AccessProfile = { Name: string; HumanOnly: boolean; Checks: boolean; Minutes: number; Cap: number; Credential: string };
+export const localNamePattern = /^[a-z][a-z0-9_-]{0,62}$/;
+export type AgentProfile = {
+  Name: string; Agent: 'codex'; Credential: string; Action: 'openai.models.list'; Cap: number; Minutes: number;
+};
 export type Overview = {
   Policy: Policy; Pending: List<Preview>; Grants: List<Grant>; RuntimeEnabled: boolean; More: boolean;
   Profiles?: List<AccessProfile>; Credential: string;
@@ -62,10 +66,31 @@ declare global {
       ListCredentials: () => Promise<string[]>;
       AddCredential: (name: string) => Promise<void>;
       RemoveCredential: (name: string) => Promise<void>;
+      ListAgentProfiles: () => Promise<AgentProfile[] | null>;
+      CreateAgentProfile: (profile: AgentProfile) => Promise<void>;
+      DeleteAgentProfile: (name: string) => Promise<void>;
       SetupAvailable: () => Promise<boolean>;
       ManagedOffline: () => Promise<boolean>;
     } } };
   }
+}
+
+export async function listAgentProfiles(): Promise<AgentProfile[]> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.ListAgentProfiles) throw new Error('Open Purrmit in its native desktop window.');
+  return (await bridge.ListAgentProfiles()) ?? [];
+}
+
+export async function createAgentProfile(profile: AgentProfile): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.CreateAgentProfile) throw new Error('Open Purrmit in its native desktop window.');
+  await bridge.CreateAgentProfile(profile);
+}
+
+export async function deleteAgentProfile(name: string): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.DeleteAgentProfile) throw new Error('Open Purrmit in its native desktop window.');
+  await bridge.DeleteAgentProfile(name);
 }
 
 export async function listCredentials(): Promise<string[]> {

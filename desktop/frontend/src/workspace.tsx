@@ -222,11 +222,11 @@ export function Profiles({policy, credential, runtime, profiles, busy, create, r
     if (await remove(name)) setConfirm('');
   }
   return <>
-    <Heading kicker="Request templates" title="Profiles" action={!creating && <button className="btn primary" disabled={busy || limitReached || !credential} onClick={() => setCreating(true)}><Icon name="plus"/>New profile</button>}>
-      Save access limits for requests made by the trusted workspace operator. Profiles use the broker’s existing credential and store no secrets or new identities.
-    </Heading>
     {creating && <ProfileForm policy={policy} credential={credential} runtime={runtime} profiles={profiles} busy={busy} create={create} cancel={() => setCreating(false)}/>}
-    <Card title="Saved profiles" aside={<span className="small">{profiles.length} of {maxProfiles}</span>}>
+    <Card title="GitHub access profiles" aside={<span className="small">{profiles.length} of {maxProfiles}</span>}>
+      {!creating && <div className="actions github-profile-actions">
+        <button className="btn primary" type="button" disabled={busy || limitReached || !credential} onClick={() => setCreating(true)}><Icon name="plus"/>New profile</button>
+      </div>}
       {profiles.length === 0 ? <p className="sub">Create a profile to reuse limits for a human read or a worker session.</p> : <>
         <div className="profile-list">
           {profiles.map(profile => <div className="profile-row" key={profile.Name}>
