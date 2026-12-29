@@ -133,20 +133,19 @@ import "C"
 
 import (
 	"strconv"
-	"sync"
 	"unsafe"
-)
 
-var keychainUI sync.Mutex
+	"agent-security/internal/keychainui"
+)
 
 func loadKeychainPEM(appID int64) ([]byte, error) {
 	account := C.CString(strconv.FormatInt(appID, 10))
 	defer C.free(unsafe.Pointer(account))
 	buffer := make([]byte, maxPEMBytes)
 
-	keychainUI.Lock()
+	keychainui.Mutex.Lock()
 	length := C.read_app_key(account, unsafe.Pointer(&buffer[0]), C.size_t(len(buffer)))
-	keychainUI.Unlock()
+	keychainui.Mutex.Unlock()
 	if length == 0 {
 		clear(buffer)
 		return nil, errAppKey
@@ -166,9 +165,9 @@ func changeDesktopAppKey(appID int64, data unsafe.Pointer, length C.UInt32) erro
 	account := C.CString(strconv.FormatInt(appID, 10))
 	defer C.free(unsafe.Pointer(account))
 
-	keychainUI.Lock()
+	keychainui.Mutex.Lock()
 	status := C.change_desktop_app_key(account, data, length)
-	keychainUI.Unlock()
+	keychainui.Mutex.Unlock()
 	if status != C.errSecSuccess {
 		return errAppKey
 	}

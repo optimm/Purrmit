@@ -140,6 +140,24 @@ Choose **Verify local key** to check whether the desktop can read a valid RSA pr
 
 Vault is available with or without a connected workspace. Adding a key leaves the current broker configuration in place. For live access, configure the separate [macOS GitHub pilot](#opt-in-macos-github-pilot) and grant the trusted CLI executable separate access to the Keychain item in Keychain Access.
 
+## Store a local secret from the CLI
+
+The CLI vault stores secrets in the macOS user's default Keychain. It requires macOS, cgo enabled, and the Xcode Command Line Tools. Build from the trusted checkout and keep using the same executable path for Keychain access.
+
+```sh
+go build -o ./bin/purrmit ./cmd/agent-security
+```
+
+Names are public labels that appear in `vault list`. Use 1 to 63 characters, beginning with a lowercase letter, followed by lowercase letters, digits, underscores, or hyphens. The secret must arrive through a pipe. Keep the value out of command arguments, shell history, environment variables, and the repository. For example, pipe from an existing protected file outside the checkout.
+
+```sh
+cat /path/to/existing/private-token-file | ./bin/purrmit vault add example-token --stdin
+./bin/purrmit vault list
+./bin/purrmit vault remove example-token --confirm
+```
+
+The vault accepts 1 to 4096 bytes and strips one final LF or CRLF. Adding a name that already exists fails. Listing prints one managed name per line, and removal requires `--confirm`. This storage-only milestone has no secret retrieval, broker or agent access, or `--state` option. GitHub App keys use the separate desktop flow above.
+
 ## Run the Docker isolation and MCP probe
 
 Use a local Linux Docker engine, including Docker Desktop's Linux engine on macOS. Build the host CLI as above. This caches the Go dependencies for the offline worker build. Set `docker_socket` to that engine's absolute Unix socket path and set `worker_arch` to `arm64` or `amd64` to match the engine.

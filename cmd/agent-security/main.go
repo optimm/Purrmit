@@ -13,6 +13,7 @@ import (
 
 	"agent-security/internal/demo"
 	"agent-security/internal/ledger/sqlite"
+	"agent-security/internal/vault"
 	"agent-security/internal/worker"
 )
 
@@ -28,15 +29,24 @@ const usage = `Usage: agent-security demo
        agent-security [--state DIR] grant read GRANT_ID
        agent-security [--state DIR] grant revoke GRANT_ID
        agent-security [--state DIR] receipt show GRANT_ID
+` + vaultUsage + `
 
 Human commands use ~/.agent-security by default.
 Live GitHub App mode requires all three GitHub IDs and the Docker runtime options.
 `
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := runContext(ctx, os.Args[1:], os.Stdout)
-	stop()
+	args := os.Args[1:]
+	ctx := context.Background()
+	var stop context.CancelFunc
+	// The vault reads from a pipe and relies on default signal termination.
+	if len(args) == 0 || args[0] != "vault" {
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	}
+	err := runContext(ctx, args, os.Stdout)
+	if stop != nil {
+		stop()
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -53,6 +63,8 @@ func runContext(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	switch args[0] {
+	case "vault":
+		return runVault(args[1:], os.Stdin, out, vault.Store{})
 	case "demo":
 		return runDemo(args[1:], out)
 	case "--state", "serve", "plan", "grant", "receipt":

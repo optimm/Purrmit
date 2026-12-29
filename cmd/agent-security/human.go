@@ -138,6 +138,8 @@ func parseHumanCommand(command string, args []string, options *humanCommand) (co
 			return control.Request{Op: control.OpReceipt, GrantID: args[1]}, nil
 		}
 		return control.Request{}, errors.New("expected receipt show GRANT_ID")
+	case "vault":
+		return control.Request{}, errors.New("vault commands do not accept --state")
 	default:
 		return control.Request{}, fmt.Errorf("unknown human command %q", command)
 	}
