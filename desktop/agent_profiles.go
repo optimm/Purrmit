@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 
 	"agent-security/internal/agentprofile"
@@ -11,7 +13,16 @@ import (
 var (
 	errAgentProfileDialog   = errors.New("Could not open the native profile removal dialog")
 	errAgentProfileCanceled = errors.New("Profile removal canceled")
+	errAgentExecutable      = errors.New("Could not locate the Purrmit executable")
 )
+
+func (a *App) AgentExecutable() (string, error) {
+	path, err := os.Executable()
+	if err != nil || !filepath.IsAbs(path) {
+		return "", errAgentExecutable
+	}
+	return path, nil
+}
 
 func (a *App) ListAgentProfiles() ([]agentprofile.Profile, error) {
 	if a.ctx.Err() != nil {

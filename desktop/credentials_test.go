@@ -14,12 +14,16 @@ import (
 type fakeCredentialStore struct {
 	list   func() ([]string, error)
 	add    func(string, []byte) error
+	addAPI func(string, string, string, []byte) error
 	remove func(string) error
 }
 
 func (s fakeCredentialStore) List() ([]string, error) { return s.list() }
 func (s fakeCredentialStore) Add(name string, secret []byte) error {
 	return s.add(name, secret)
+}
+func (s fakeCredentialStore) AddAPI(name, method, endpoint string, secret []byte) error {
+	return s.addAPI(name, method, endpoint, secret)
 }
 func (s fakeCredentialStore) Remove(name string) error { return s.remove(name) }
 
@@ -131,6 +135,79 @@ func TestAddCredential(t *testing.T) {
 			}
 			if app.selected != "" || app.owned != nil {
 				t.Fatal("adding a credential selected a workspace")
+			}
+		})
+	}
+}
+
+func TestAddAPICredential(t *testing.T) {
+	const name = "api-token"
+	const method = "GET"
+	const base = "https://api.example.com/v1/"
+	endpoint := base + strings.Repeat("w", 200-len(base))
+	const value = "fixture-only-token"
+	privateErr := errors.New("private details")
+	for _, tc := range []struct {
+		name, wantCalls           string
+		confirmed, closeOnConfirm bool
+		confirmErr, promptErr     error
+		storeErr, wantErr         error
+	}{
+		{name: "confirmed", confirmed: true, wantCalls: "CPS"},
+		{name: "confirmation canceled", wantCalls: "C", wantErr: errVaultCanceled},
+		{name: "dialog failed", confirmErr: privateErr, wantCalls: "C", wantErr: errVaultDialog},
+		{name: "closed during confirmation", confirmed: true, closeOnConfirm: true, wantCalls: "C", wantErr: errVaultUnavailable},
+		{name: "prompt canceled", confirmed: true, promptErr: errVaultCanceled, wantCalls: "CP", wantErr: errVaultCanceled},
+		{name: "native token error", confirmed: true, promptErr: errCredentialSecret, wantCalls: "CP", wantErr: errCredentialAPIToken},
+		{name: "rejected token", confirmed: true, storeErr: vault.ErrInvalidSecret, wantCalls: "CPS", wantErr: errCredentialAPIToken},
+		{name: "duplicate", confirmed: true, storeErr: vault.ErrExists, wantCalls: "CPS", wantErr: errCredentialExists},
+		{name: "backend error", confirmed: true, storeErr: privateErr, wantCalls: "CPS", wantErr: errCredentialAdd},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newApp("unused", true)
+			t.Cleanup(app.close)
+			buffer := []byte(value + "extra")
+			var calls strings.Builder
+			app.credentials = &credentialActions{
+				confirmAPI: func(gotName, gotMethod, gotEndpoint string) (bool, error) {
+					calls.WriteByte('C')
+					if gotName != name || gotMethod != method || gotEndpoint != endpoint {
+						t.Error("confirmation received the wrong credential binding")
+					}
+					if tc.closeOnConfirm {
+						app.close()
+					}
+					return tc.confirmed, tc.confirmErr
+				},
+				promptSecret: func(gotName string) ([]byte, error) {
+					calls.WriteByte('P')
+					if gotName != name {
+						t.Error("prompt received the wrong credential name")
+					}
+					return buffer[:len(value)], tc.promptErr
+				},
+				store: fakeCredentialStore{addAPI: func(gotName, gotMethod, gotEndpoint string, token []byte) error {
+					calls.WriteByte('S')
+					if gotName != name || gotMethod != method || gotEndpoint != endpoint || !bytes.Equal(token, []byte(value)) {
+						t.Error("store received the wrong credential binding or value")
+					}
+					return tc.storeErr
+				}},
+			}
+			if err := app.AddAPICredential("invalid name", method, endpoint); err != errCredentialName {
+				t.Errorf("invalid credential name returned %v", err)
+			}
+			if err := app.AddAPICredential(name, "POST", endpoint); err != errCredentialEndpoint {
+				t.Errorf("invalid method returned %v", err)
+			}
+			if err := app.AddAPICredential(name, method, "https://api.example.com/v1/status?secret=fixture"); err != errCredentialEndpoint {
+				t.Errorf("invalid endpoint returned %v", err)
+			}
+			if err := app.AddAPICredential(name, method, endpoint); err != tc.wantErr || calls.String() != tc.wantCalls {
+				t.Errorf("add returned %v, want %v. Dialog and storage calls %q, want %q", err, tc.wantErr, &calls, tc.wantCalls)
+			}
+			if strings.Contains(tc.wantCalls, "P") && !bytes.Equal(buffer, make([]byte, len(buffer))) {
+				t.Error("credential buffer was not cleared")
 			}
 		})
 	}

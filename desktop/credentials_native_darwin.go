@@ -33,6 +33,23 @@ func promptCredentialSecret(name string) ([]byte, error) {
 	}
 }
 
+func confirmAPICredential(name, method, endpoint string) (bool, error) {
+	nativeName := C.CString(name)
+	defer C.free(unsafe.Pointer(nativeName))
+	nativeMethod := C.CString(method)
+	defer C.free(unsafe.Pointer(nativeMethod))
+	nativeEndpoint := C.CString(endpoint)
+	defer C.free(unsafe.Pointer(nativeEndpoint))
+	switch C.agentSecurityConfirmAPICredential(nativeName, nativeMethod, nativeEndpoint) {
+	case 1:
+		return true, nil
+	case C.agentSecurityCredentialCanceled:
+		return false, nil
+	default:
+		return false, errVaultDialog
+	}
+}
+
 func confirmRemoveCredential(name string) (bool, error) {
 	nativeName := C.CString(name)
 	defer C.free(unsafe.Pointer(nativeName))

@@ -9,9 +9,20 @@ import (
 	"time"
 
 	"agent-security/internal/agentactivity"
+	"agent-security/internal/agentprofile"
 )
 
 func TestDesktopAgentSessions(t *testing.T) {
+	t.Run("Codex", func(t *testing.T) {
+		testDesktopAgentSessions(t, agentprofile.AgentCodex, "Codex profile workspace")
+	})
+	t.Run("Claude Code", func(t *testing.T) {
+		testDesktopAgentSessions(t, agentprofile.AgentClaude, "Claude Code profile workspace")
+	})
+}
+
+func testDesktopAgentSessions(t *testing.T, agent, label string) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	app := newApp("unused", true)
 	t.Cleanup(app.close)
@@ -19,7 +30,7 @@ func TestDesktopAgentSessions(t *testing.T) {
 		t.Fatalf("initial list = %v, %v", sessions, err)
 	}
 	id, err := agentactivity.Start(agentactivity.Session{
-		Agent: "codex", Profile: "workspace", Credential: "api_key", Action: "api.read",
+		Agent: agent, Profile: "workspace", Credential: "api_key", Action: "api.read",
 		Method: "HEAD", Cap: 2, ExpiresAt: time.Now().Add(time.Minute),
 	})
 	if err != nil {
@@ -36,7 +47,7 @@ func TestDesktopAgentSessions(t *testing.T) {
 		if !strings.Contains(title, id[len(id)-8:]) || strings.Contains(title, id) || action != "Revoke Session" {
 			t.Errorf("unexpected native confirmation title %q and action %q", title, action)
 		}
-		for _, phrase := range []string{"Codex profile workspace", "Credential api_key", "Action HEAD api.read", "blocks future attempts", "already received"} {
+		for _, phrase := range []string{label, "Credential api_key", "Action HEAD api.read", "blocks future attempts", "already received"} {
 			if !strings.Contains(message, phrase) {
 				t.Errorf("native confirmation omitted %q", phrase)
 			}

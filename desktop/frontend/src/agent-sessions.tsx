@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { at, errorText, listAgentSessions, revokeAgentSession, words, type AgentSession } from './control';
+import { agentLabels, at, errorText, listAgentSessions, revokeAgentSession, words, type AgentSession } from './control';
 import { Badge, Card } from './ui';
 
 const statusTone: Record<AgentSession['Status'], string> = {
@@ -15,7 +15,7 @@ function SessionRecord({session, history, revoking, revoke}: {
     <div className="agent-session-heading">
       <div>
         <h3>{session.Profile || 'Manual MCP session'}</h3>
-        <p className="small">{session.Agent === 'codex' ? 'Verified Codex CLI launcher' : 'Unverified MCP client'}</p>
+        <p className="small">{session.Agent === 'unverified' ? 'Unverified MCP client' : `Verified ${agentLabels[session.Agent]} launcher`}</p>
       </div>
       <Badge tone={statusTone[session.Status]}>{words(session.Status)}</Badge>
     </div>

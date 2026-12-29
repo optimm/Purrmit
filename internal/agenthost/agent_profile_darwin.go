@@ -1,13 +1,13 @@
 //go:build darwin && cgo
 
-package main
+package agenthost
 
 /*
 #cgo LDFLAGS: -framework CoreFoundation -framework Security
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
 
-static bool verify_codex_process(int pid) {
+static bool verify_agent_process(int pid, bool claude) {
 	CFNumberRef process = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &pid);
 	if (process == NULL) {
 		return false;
@@ -29,9 +29,10 @@ static bool verify_codex_process(int pid) {
 	}
 
 	SecRequirementRef requirement = NULL;
-	status = SecRequirementCreateWithString(
-	    CFSTR("anchor apple generic and certificate leaf[subject.OU] = \"2DC432GLL2\" and identifier \"codex\""),
-	    kSecCSDefaultFlags, &requirement);
+	CFStringRef description = claude
+	    ? CFSTR("anchor apple generic and certificate leaf[subject.OU] = \"Q6L2SF6YDW\" and identifier \"com.anthropic.claude-code\"")
+	    : CFSTR("anchor apple generic and certificate leaf[subject.OU] = \"2DC432GLL2\" and identifier \"codex\"");
+	status = SecRequirementCreateWithString(description, kSecCSDefaultFlags, &requirement);
 	bool verified = status == errSecSuccess && requirement != NULL &&
 	    SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement) == errSecSuccess;
 	if (requirement != NULL) {
@@ -43,6 +44,15 @@ static bool verify_codex_process(int pid) {
 */
 import "C"
 
-func signedCodexProcess(pid int) bool {
-	return bool(C.verify_codex_process(C.int(pid)))
+import "agent-security/internal/agentprofile"
+
+func signedAgentProcess(pid int, agent string) bool {
+	switch agent {
+	case agentprofile.AgentCodex:
+		return bool(C.verify_agent_process(C.int(pid), false))
+	case agentprofile.AgentClaude:
+		return bool(C.verify_agent_process(C.int(pid), true))
+	default:
+		return false
+	}
 }

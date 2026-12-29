@@ -11,12 +11,17 @@ const apiReadTool = "api.read"
 // ServeModels serves model listings for the connected stdio client. The
 // synchronous handler supplies an allowed result with model IDs or a terminal
 // denial with a public reason. Close blocking streams on context cancellation.
-func ServeModels(ctx context.Context, in io.Reader, out io.Writer, handle func() Result) error {
+// Managed sessions allow clients to probe server discovery before initializing.
+func ServeModels(ctx context.Context, in io.Reader, out io.Writer, managed bool, handle func() Result) error {
+	protocol := manualAgentProtocol
+	if managed {
+		protocol = managedAgentProtocol
+	}
 	return serveSingleAction(ctx, in, out, tool{
 		Name:        modelsListTool,
 		Description: "List available OpenAI model IDs.",
 		InputSchema: objectSchema(nil),
-	}, func([]string) bool { return true }, handle)
+	}, protocol, func([]string) bool { return true }, handle)
 }
 
 // ServeAPIRead serves one profile-bound read with no client-supplied parameters.
@@ -29,7 +34,7 @@ func ServeAPIRead(ctx context.Context, in io.Reader, out io.Writer, selectsField
 		Name:        apiReadTool,
 		Description: description,
 		InputSchema: objectSchema(nil),
-	}, func(data []string) bool {
+	}, managedAgentProtocol, func(data []string) bool {
 		if len(data) == 0 {
 			return false
 		}
@@ -45,8 +50,8 @@ func ServeAPIRead(ctx context.Context, in io.Reader, out io.Writer, selectsField
 	}, handle)
 }
 
-func serveSingleAction(ctx context.Context, in io.Reader, out io.Writer, action tool, validData func([]string) bool, handle func() Result) error {
-	return serve(ctx, in, out, []tool{action}, true, func(req request) error {
+func serveSingleAction(ctx context.Context, in io.Reader, out io.Writer, action tool, protocol sessionProtocol, validData func([]string) bool, handle func() Result) error {
+	return serve(ctx, in, out, []tool{action}, protocol, func(req request) error {
 		name, args, valid := parseToolParams(req.params)
 		if !valid || name != action.Name || len(args) != 0 {
 			return fail(out, req, invalidParams)

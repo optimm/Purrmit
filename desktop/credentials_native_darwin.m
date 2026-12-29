@@ -64,6 +64,36 @@ int agentSecurityPromptCredential(const char *name, unsigned char *buffer, int c
     return result;
 }
 
+int agentSecurityConfirmAPICredential(const char *name, const char *method, const char *endpoint) {
+    __block int result = agentSecurityCredentialDialogError;
+    runCredentialDialog(^{
+        NSString *credentialName = [NSString stringWithUTF8String:name];
+        NSString *requestMethod = [NSString stringWithUTF8String:method];
+        NSString *requestEndpoint = [NSString stringWithUTF8String:endpoint];
+        if (!NSApp || !credentialName || !requestMethod || !requestEndpoint) {
+            return;
+        }
+        NSAlert *alert = credentialAlert(@"Bind API credential?",
+            @"Purrmit will send this bearer token to the server below when an API read is approved.", @"Continue");
+        alert.alertStyle = NSAlertStyleWarning;
+
+        NSString *binding = [NSString stringWithFormat:@"Credential %@\n\n%@ %@",
+            credentialName, requestMethod, requestEndpoint];
+        NSTextField *scope = [NSTextField wrappingLabelWithString:binding];
+        scope.selectable = YES;
+        scope.maximumNumberOfLines = 0;
+        scope.lineBreakMode = NSLineBreakByCharWrapping;
+        scope.preferredMaxLayoutWidth = 380;
+        NSRect bounds = NSMakeRect(0, 0, scope.preferredMaxLayoutWidth, CGFLOAT_MAX);
+        bounds.size.height = ceil([scope.cell cellSizeForBounds:bounds].height);
+        scope.frame = bounds;
+        alert.accessoryView = scope;
+
+        result = [alert runModal] == NSAlertSecondButtonReturn ? 1 : agentSecurityCredentialCanceled;
+    });
+    return result;
+}
+
 int agentSecurityConfirmCredentialRemoval(const char *name) {
     __block int result = agentSecurityCredentialDialogError;
     runCredentialDialog(^{

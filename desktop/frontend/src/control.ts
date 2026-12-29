@@ -31,15 +31,18 @@ type RunStatus = { state: string; roles: List<string>; reason?: string; preview?
 export type Grant = { Receipt: Receipt; HumanOnly: boolean; Run?: RunStatus | null };
 export type AccessProfile = { Name: string; HumanOnly: boolean; Checks: boolean; Minutes: number; Cap: number; Credential: string };
 export const localNamePattern = /^[a-z][a-z0-9_-]{0,62}$/;
+export type Agent = 'codex' | 'claude';
+export const agentLabels: Record<Agent, string> = { codex: 'Codex CLI', claude: 'Claude Code' };
+export type APIMethod = 'GET' | 'HEAD';
 export type AgentProfile = {
-  Name: string; Agent: 'codex'; Credential: string; Cap: number; Minutes: number;
+  Name: string; Agent: Agent; Credential: string; Cap: number; Minutes: number;
 } & (
   | { Action: 'openai.models.list' }
-  | { Action: 'api.read'; Method: 'GET' | 'HEAD'; Endpoint: string; Field?: string }
+  | { Action: 'api.read'; Method: APIMethod; Endpoint: string; Field?: string }
 );
 export type AgentSessionEvent = { At: string; Decision: string; Reason: string; Attempt: number };
 export type AgentSession = {
-  ID: string; Agent: 'codex' | 'unverified'; Profile: string; Credential: string;
+  ID: string; Agent: Agent | 'unverified'; Profile: string; Credential: string;
   Action: string; Method: string; StartedAt: string; ExpiresAt: string; Cap: number; Attempts: number;
   Status: 'active' | 'revoked' | 'expired' | 'exhausted' | 'denied' | 'closed';
   Events: List<AgentSessionEvent>;
@@ -70,10 +73,13 @@ export type KeyOperation = 'AddAppKey' | 'VerifyAppKey' | 'RemoveAppKey';
 declare global {
   interface Window {
     runtime?: {
+      ClipboardSetText?: (text: string) => Promise<boolean>;
       EventsOn: (event: 'desk:review' | 'desk:hidden', listener: () => void) => () => void;
     };
     go?: { main?: { App?: Bridge & Record<KeyOperation, (id: string) => Promise<void>> & {
       ListCredentials: () => Promise<string[]>;
+      AgentExecutable: () => Promise<string>;
+      AddAPICredential: (name: string, method: APIMethod, endpoint: string) => Promise<void>;
       AddCredential: (name: string) => Promise<void>;
       RemoveCredential: (name: string) => Promise<void>;
       ListAgentSessions: () => Promise<AgentSession[] | null>;
@@ -121,6 +127,20 @@ export async function listCredentials(): Promise<string[]> {
   const bridge = window.go?.main?.App;
   if (!bridge?.ListCredentials) throw new Error('Open Purrmit in its native desktop window.');
   return (await bridge.ListCredentials()) ?? [];
+}
+
+export async function agentExecutable(): Promise<string> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.AgentExecutable) throw new Error('Open Purrmit in its native desktop window.');
+  const path = await bridge.AgentExecutable();
+  if (!path?.startsWith('/')) throw new Error('The desktop executable path is unavailable.');
+  return path;
+}
+
+export async function addAPICredential(name: string, method: APIMethod, endpoint: string): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.AddAPICredential) throw new Error('Open Purrmit in its native desktop window.');
+  await bridge.AddAPICredential(name, method, endpoint);
 }
 
 export async function changeCredential(method: 'AddCredential' | 'RemoveCredential', name: string): Promise<void> {

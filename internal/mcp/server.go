@@ -54,20 +54,29 @@ const (
 	ready
 )
 
+type sessionProtocol int
+
+const (
+	workerProtocol sessionProtocol = iota
+	manualAgentProtocol
+	managedAgentProtocol
+)
+
 // Serve reads one JSON-RPC message per line until EOF after the handshake, a
 // protocol failure, or a terminal tool result. Limits include the newline.
 // Close the underlying streams on cancellation if their I/O can block.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, scope Scope, handle func(Call) Result) error {
 	scope.Children = slices.Clone(scope.Children)
-	return serve(ctx, in, out, toolsFor(scope), false, func(req request) error {
+	return serve(ctx, in, out, toolsFor(scope), workerProtocol, func(req request) error {
 		return serveScopedCall(ctx, out, scope, handle, req)
 	})
 }
 
-func serve(ctx context.Context, in io.Reader, out io.Writer, tools []tool, clientMetadata bool, call func(request) error) error {
+func serve(ctx context.Context, in io.Reader, out io.Writer, tools []tool, protocol sessionProtocol, call func(request) error) error {
 	reader := bufio.NewReaderSize(in, MaxRequestBytes)
 	seen := make(map[requestID]struct{})
 	state := waitingInitialize
+	clientMetadata := protocol != workerProtocol
 	for count := 0; ; count++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -102,6 +111,14 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, tools []tool, clien
 			delete(req.params, "_meta")
 		}
 		switch req.method {
+		case "server/discover":
+			// A managed client can probe for discovery and fall back to initialize.
+			if protocol != managedAgentProtocol || count != 0 || req.id == nil {
+				return fail(out, req, methodNotFound)
+			}
+			if !writeResponse(out, response{ID: req.id, Error: methodNotFound}) {
+				return ErrProtocol
+			}
 		case "initialize":
 			if state != waitingInitialize || req.id == nil {
 				return fail(out, req, invalidRequest)

@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package main
+package agenthost
 
 /*
 #cgo LDFLAGS: -framework CoreFoundation -framework SystemConfiguration

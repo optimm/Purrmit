@@ -7,4 +7,5 @@ enum {
 };
 
 int agentSecurityPromptCredential(const char *name, unsigned char *buffer, int capacity);
+int agentSecurityConfirmAPICredential(const char *name, const char *method, const char *endpoint);
 int agentSecurityConfirmCredentialRemoval(const char *name);

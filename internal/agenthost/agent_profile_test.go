@@ -1,4 +1,4 @@
-package main
+package agenthost
 
 import (
 	"bytes"
@@ -24,7 +24,7 @@ func TestLoadProfileGrant(t *testing.T) {
 		}
 		return profile, nil
 	}
-	verified := func() bool { return true }
+	verified := func(agent string) bool { return agent == agentprofile.AgentCodex }
 	for _, args := range [][]string{
 		nil, {"--help"}, {"pilot", "--cap", "10"}, {"pilot", "--duration", "15m"},
 		{"pilot", "--credential", "other"}, {"pilot", "--action", "other"}, {"pilot", "--agent", "other"},
@@ -33,7 +33,7 @@ func TestLoadProfileGrant(t *testing.T) {
 			t.Errorf("accepted %q", args)
 		}
 	}
-	if _, err := loadProfileGrant([]string{"pilot"}, load, func() bool { return false }); err == nil || loads != 0 {
+	if _, err := loadProfileGrant([]string{"pilot"}, load, func(string) bool { return false }); err == nil || loads != 0 {
 		t.Fatalf("unverified launcher reached profile loading, loads=%d err=%v", loads, err)
 	}
 	grant, err := loadProfileGrant([]string{"pilot"}, load, verified)
@@ -59,31 +59,66 @@ func TestLoadProfileGrant(t *testing.T) {
 	}
 }
 
-func TestBindCodexLauncher(t *testing.T) {
+func TestBindLauncher(t *testing.T) {
 	parent := 42
 	getParent := func() int { return parent }
 	var verifyCalls int
-	verify := bindCodexLauncher(getParent, func(pid int) bool {
+	verify := bindLauncher(getParent, func(pid int, agent string) bool {
 		verifyCalls++
-		if pid != 42 {
-			t.Errorf("verified unexpected PID %d", pid)
+		if pid != 42 || agent != agentprofile.AgentClaude {
+			t.Errorf("verified unexpected PID %d for %q", pid, agent)
 		}
 		return true
 	})
-	if !verify() {
+	if !verify(agentprofile.AgentClaude) {
 		t.Fatal("initial direct parent should verify")
 	}
 	parent = 43
-	if verify() || verifyCalls != 1 {
+	if verify(agentprofile.AgentClaude) || verifyCalls != 1 {
 		t.Fatal("reparented process was checked as the original launcher")
 	}
 	parent = 42
-	verify = bindCodexLauncher(getParent, func(int) bool {
+	verify = bindLauncher(getParent, func(int, string) bool {
 		parent = 1
 		return true
 	})
-	if verify() {
+	if verify(agentprofile.AgentClaude) {
 		t.Fatal("launcher that exited during verification was accepted")
+	}
+}
+
+func TestManagedProfileRequiresMatchingLauncher(t *testing.T) {
+	for _, profileAgent := range []string{agentprofile.AgentCodex, agentprofile.AgentClaude} {
+		t.Run(profileAgent, func(t *testing.T) {
+			profile := agentprofile.Profile{Name: "pilot", Agent: profileAgent, Credential: "dedicated",
+				Action: agentprofile.ActionModelsList, Cap: 2, Minutes: 5}
+			load := func(string) (agentprofile.Profile, error) { return profile, nil }
+			otherAgent := agentprofile.AgentCodex
+			if profileAgent == otherAgent {
+				otherAgent = agentprofile.AgentClaude
+			}
+			launcher := otherAgent
+			verify := bindLauncher(func() int { return 42 }, func(_ int, agent string) bool { return launcher == agent })
+			if _, err := loadProfileGrant([]string{profile.Name}, load, verify); err == nil {
+				t.Fatal("accepted the other supported agent as direct parent")
+			}
+			launcher = profileAgent
+			grant, err := loadProfileGrant([]string{profile.Name}, load, verify)
+			if err != nil {
+				t.Fatal(err)
+			}
+			launcher = otherAgent
+			// A claimed identity in the stdio handshake cannot replace the signed parent identity.
+			handshake := strings.Replace(modelHandshake, `"name":"fixture"`, `"name":"`+profileAgent+`"`, 1)
+			var approvals, opens int
+			out := &modelOutput{}
+			err = serveAgentSession(context.Background(), grant, io.NopCloser(strings.NewReader(handshake+modelCall(2))), out, io.Discard,
+				func(context.Context, agentGrant) bool { approvals++; return true },
+				func(agentGrant) (actionReader, error) { opens++; return nil, nil })
+			if err != nil || approvals != 0 || opens != 0 || !strings.Contains(out.String(), "launcher_unverified") {
+				t.Fatalf("changed launcher was not rejected before approval: err=%v, approvals=%d, opens=%d, output=%s", err, approvals, opens, out)
+			}
+		})
 	}
 }
 
@@ -92,7 +127,7 @@ func TestAPIProfileSession(t *testing.T) {
 	const field = "service_state"
 	const result = "fixture-service-ready"
 	profile := agentprofile.Profile{
-		Name: "api-pilot", Agent: agentprofile.AgentCodex, Credential: "api-key", Action: agentprofile.ActionAPIRead,
+		Name: "api-pilot", Agent: agentprofile.AgentClaude, Credential: "api-key", Action: agentprofile.ActionAPIRead,
 		Method: "GET", Endpoint: endpoint, Field: field, Cap: 1, Minutes: 5,
 	}
 	for _, tc := range []struct {
@@ -109,7 +144,7 @@ func TestAPIProfileSession(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			current := profile
 			load := func(string) (agentprofile.Profile, error) { return current, nil }
-			verify := func() bool { return true }
+			verify := func(agent string) bool { return agent == profile.Agent }
 			for _, args := range [][]string{
 				{"api-pilot", "--method", "HEAD"}, {"api-pilot", "--url", endpoint}, {"api-pilot", "--field", field},
 			} {
@@ -125,7 +160,7 @@ func TestAPIProfileSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			var approvals, opens, reads, closes int
-			handshake := strings.Replace(modelHandshake, `"name":"fixture"`, `"name":"codex"`, 1)
+			handshake := strings.Replace(modelHandshake, `"name":"fixture"`, `"name":"claude-code"`, 1)
 			calls := strings.ReplaceAll(modelCall(2)+modelCall(3), agentprofile.ActionModelsList, agentprofile.ActionAPIRead)
 			in := io.NopCloser(strings.NewReader(handshake + calls))
 			out := &modelOutput{}
@@ -133,7 +168,7 @@ func TestAPIProfileSession(t *testing.T) {
 			err = serveAgentSession(context.Background(), grant, in, out, &audit, func(_ context.Context, got agentGrant) bool {
 				approvals++
 				prompt := got.approvalMessage()
-				for _, phrase := range []string{profile.Name, "OpenAI Codex CLI (direct parent)", profile.Credential,
+				for _, phrase := range []string{profile.Name, "Anthropic Claude Code (direct parent)", profile.Credential,
 					"up to 1 time(s) within 5m0s", "GET " + endpoint, "HTTP status code", field, "send this key to the server"} {
 					if !strings.Contains(prompt, phrase) {
 						t.Errorf("approval prompt omitted %q", phrase)
@@ -183,7 +218,7 @@ func TestAPIProfileSession(t *testing.T) {
 				}
 				return
 			}
-			if len(sessions) != 1 || sessions[0].Profile != profile.Name || sessions[0].Agent != agentprofile.AgentCodex ||
+			if len(sessions) != 1 || sessions[0].Profile != profile.Name || sessions[0].Agent != profile.Agent ||
 				sessions[0].Action != agentprofile.ActionAPIRead || sessions[0].Method != profile.Method || sessions[0].Attempts != tc.wantReads {
 				t.Fatalf("unexpected API session activity: %+v", sessions)
 			}
@@ -224,7 +259,9 @@ func TestProfileSessionRevalidatesLauncherAndScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			profile := agentprofile.Profile{Name: "pilot", Agent: "codex", Credential: "dedicated", Action: "openai.models.list", Cap: 2, Minutes: 5}
 			stage := "startup"
-			verify := func() bool { return stage != tc.staleStage || tc.wantReason != "launcher_unverified" }
+			verify := func(agent string) bool {
+				return agent == profile.Agent && (stage != tc.staleStage || tc.wantReason != "launcher_unverified")
+			}
 			load := func(string) (agentprofile.Profile, error) {
 				current := profile
 				if stage == tc.staleStage {

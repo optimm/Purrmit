@@ -10,6 +10,72 @@ import (
 	"testing"
 )
 
+const claudeDiscoveryProbe = `{"jsonrpc":"2.0","id":"server-discover-probe-1","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"claude-code","title":"Claude Code","version":"2.1.322","description":"Anthropic's agentic coding tool","websiteUrl":"https://claude.com/claude-code"},"io.modelcontextprotocol/clientCapabilities":{"roots":{"listChanged":true},"elicitation":{"form":{},"url":{}}}}}}` + "\n"
+
+func TestManagedAgentClaudeDiscovery(t *testing.T) {
+	const claudeInitialize = `{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"roots":{"listChanged":true},"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"claude-code","title":"Claude Code","version":"2.1.322","description":"Anthropic's agentic coding tool","websiteUrl":"https://claude.com/claude-code"}},"jsonrpc":"2.0","id":0}` + "\n"
+	const input = claudeDiscoveryProbe + claudeInitialize + initialized + `{"method":"tools/list","jsonrpc":"2.0","id":1}` + "\n"
+	for _, action := range []string{modelsListTool, apiReadTool} {
+		t.Run(action, func(t *testing.T) {
+			var out bytes.Buffer
+			handle := func() Result {
+				t.Fatal("discovery reached the action handler")
+				return Result{}
+			}
+			var err error
+			if action == modelsListTool {
+				err = ServeModels(context.Background(), strings.NewReader(input), &out, true, handle)
+			} else {
+				err = ServeAPIRead(context.Background(), strings.NewReader(input), &out, false, handle)
+			}
+			if err != nil || strings.Contains(out.String(), "claude-code") || strings.Contains(out.String(), "2026-07-28") {
+				t.Fatalf("discovery err = %v, output = %s", err, &out)
+			}
+			frames := replies(t, &out)
+			if len(frames) != 3 || string(frames[0].ID) != `"server-discover-probe-1"` ||
+				frames[0].Error == nil || frames[0].Error.Code != -32601 ||
+				string(frames[1].ID) != "0" || !strings.Contains(string(frames[1].Result), `"protocolVersion":"2025-11-25"`) ||
+				string(frames[2].ID) != "1" || !strings.Contains(string(frames[2].Result), `"name":"`+action+`"`) {
+				t.Fatalf("unexpected Claude Code discovery: %+v", frames)
+			}
+		})
+	}
+}
+
+func TestManagedAgentDiscoveryProbeLimits(t *testing.T) {
+	const probeID = `"server-discover-probe-1"`
+	for _, tc := range []struct {
+		name, input string
+		wantReplies int
+		wantCode    int
+	}{
+		{"repeated probe", claudeDiscoveryProbe + rpc("2", "server/discover", "{}") + handshake, 2, -32601},
+		{"replayed probe ID", claudeDiscoveryProbe + rpc(probeID, "initialize", "{}") + handshake, 2, -32600},
+		{"missing initialize", claudeDiscoveryProbe + rpc("2", "tools/list", "{}"), 2, -32600},
+		{"probe after initialize", handshake + claudeDiscoveryProbe, 2, -32601},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := ServeModels(context.Background(), strings.NewReader(tc.input), &out, true, func() Result {
+				t.Fatal("invalid discovery reached the action handler")
+				return Result{}
+			})
+			frames := replies(t, &out)
+			if !errors.Is(err, ErrProtocol) || len(frames) != tc.wantReplies ||
+				frames[len(frames)-1].Error == nil || frames[len(frames)-1].Error.Code != tc.wantCode {
+				t.Fatalf("discovery err = %v, replies = %+v", err, frames)
+			}
+		})
+	}
+
+	var out bytes.Buffer
+	err := ServeModels(context.Background(), strings.NewReader(claudeDiscoveryProbe+handshake), &out, false, nil)
+	frames := replies(t, &out)
+	if !errors.Is(err, ErrProtocol) || len(frames) != 1 || frames[0].Error == nil || frames[0].Error.Code != -32601 {
+		t.Fatalf("manual model session err = %v, replies = %+v", err, frames)
+	}
+}
+
 func TestServeModelsHandshakeDiscoveryAndCalls(t *testing.T) {
 	init := rpc("1", "initialize", `{"protocolVersion":"2025-11-25","capabilities":{"roots":{"listChanged":true}},"clientInfo":{"name":"host","version":"1","title":"Host"},"_meta":{"trace":"DO_NOT_REFLECT"}}`)
 	input := init + initialized + rpc("2", "tools/list", `{"_meta":{"trace":"DO_NOT_REFLECT"}}`) +
@@ -17,7 +83,7 @@ func TestServeModelsHandshakeDiscoveryAndCalls(t *testing.T) {
 		invoke("4", modelsListTool, `{}`)
 	var out bytes.Buffer
 	calls := 0
-	err := ServeModels(context.Background(), strings.NewReader(input), &out, func() Result {
+	err := ServeModels(context.Background(), strings.NewReader(input), &out, false, func() Result {
 		calls++
 		return Result{Decision: "allowed", Data: []string{"fixture-model"}}
 	})
@@ -66,7 +132,7 @@ func TestServeModelsRejectsInvalidCalls(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			input := handshake + rpc("2", "tools/call", tc.params) + invoke("3", modelsListTool, `{}`)
 			var out bytes.Buffer
-			err := ServeModels(context.Background(), strings.NewReader(input), &out, func() Result {
+			err := ServeModels(context.Background(), strings.NewReader(input), &out, false, func() Result {
 				t.Fatal("invalid or subsequent request reached the handler")
 				return Result{}
 			})
@@ -97,7 +163,7 @@ func TestServeModelsStopsOnReplayOrDenial(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
 			calls := 0
-			err := ServeModels(context.Background(), strings.NewReader(handshake+tc.input), &out, func() Result {
+			err := ServeModels(context.Background(), strings.NewReader(handshake+tc.input), &out, false, func() Result {
 				calls++
 				return tc.result
 			})

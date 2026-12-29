@@ -10,6 +10,7 @@ import (
 
 const (
 	AgentCodex       = "codex"
+	AgentClaude      = "claude"
 	ActionModelsList = "openai.models.list"
 	ActionAPIRead    = "api.read"
 )
@@ -31,7 +32,7 @@ type Profile struct {
 }
 
 var (
-	ErrInvalid     = errors.New("profile requires valid names, Codex, a supported action and scope, a cap of 1 to 10, and a duration of 1 to 15 minutes")
+	ErrInvalid     = errors.New("profile requires valid names, Codex or Claude Code, a supported action and scope, a cap of 1 to 10, and a duration of 1 to 15 minutes")
 	ErrExists      = errors.New("an agent profile with that name already exists")
 	ErrNotFound    = errors.New("agent profile not found")
 	ErrUnavailable = errors.New("local agent profiles are unavailable")
@@ -40,7 +41,7 @@ var (
 // Validate checks whether p describes a supported agent run.
 func Validate(p Profile) error {
 	if !vault.ValidName(p.Name) || !vault.ValidName(p.Credential) ||
-		p.Agent != AgentCodex ||
+		(p.Agent != AgentCodex && p.Agent != AgentClaude) ||
 		p.Cap < 1 || p.Cap > 10 || p.Minutes < 1 || p.Minutes > 15 {
 		return ErrInvalid
 	}

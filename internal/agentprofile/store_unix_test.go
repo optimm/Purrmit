@@ -98,7 +98,7 @@ func TestLegacyProfileBytesAndAPIRoundTrip(t *testing.T) {
 	if canonical, err := json.Marshal(record); err != nil || string(canonical) != legacy {
 		t.Fatalf("legacy canonical bytes changed: %s, %v", canonical, err)
 	}
-	api := Profile{Name: "api", Agent: AgentCodex, Credential: "key_1", Action: ActionAPIRead, Cap: 2, Minutes: 5,
+	api := Profile{Name: "api", Agent: AgentClaude, Credential: "key_1", Action: ActionAPIRead, Cap: 2, Minutes: 5,
 		Method: "GET", Endpoint: "https://api.example.com/v1/status", Field: "service_state"}
 	if err := Create(api); err != nil {
 		t.Fatal(err)

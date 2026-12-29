@@ -1,10 +1,11 @@
-package main
+package agenthost
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,8 +14,6 @@ import (
 	"agent-security/internal/mcp"
 	"agent-security/internal/vault"
 )
-
-const agentModelsUsage = `       purrmit agent models NAME --cap N --duration D`
 
 type agentGrant struct {
 	name     string
@@ -32,8 +31,8 @@ func parseModelGrant(args []string) (agentGrant, error) {
 	for i := 2; i < len(args); i += 2 {
 		switch args[i] {
 		case "--cap":
-			cap := positiveDecimal(args[i+1])
-			if grant.cap != 0 || cap < 1 || cap > 10 {
+			cap, err := strconv.ParseUint(args[i+1], 10, 8)
+			if grant.cap != 0 || err != nil || cap < 1 || cap > 10 {
 				return agentGrant{}, invalid
 			}
 			grant.cap = int(cap)
@@ -56,12 +55,13 @@ func (grant agentGrant) approvalMessage() string {
 		if profile.Field != "" {
 			projection = fmt.Sprintf("The connected stdio client will receive the HTTP status code and, on success, the scalar value of JSON field %q.", profile.Field)
 		}
-		return fmt.Sprintf("Agent profile: %s\nVerified launcher: OpenAI Codex CLI (direct parent)\nKeychain vault name: %s\n\nAllow api.read up to %d time(s) within %s.\n%s %s\n\n%s\n\nPurrmit will send this key to the server at the displayed URL.",
-			profile.Name, grant.name, grant.cap, grant.duration, profile.Method, profile.Endpoint, projection)
+		return fmt.Sprintf("Agent profile: %s\nVerified launcher: %s (direct parent)\nKeychain vault name: %s\n\nAllow api.read up to %d time(s) within %s.\n%s %s\n\n%s\n\nPurrmit will send this key to the server at the displayed URL.",
+			profile.Name, grant.profile.launcherLabel(), grant.name, grant.cap, grant.duration, profile.Method, profile.Endpoint, projection)
 	}
 	message := fmt.Sprintf("Keychain vault name: %s\n\nAllow openai.models.list (GET https://api.openai.com/v1/models) up to %d time(s) within %s.\n\nPurrmit will send this key to OpenAI. Select only a dedicated OpenAI key.", grant.name, grant.cap, grant.duration)
 	if grant.profile != nil {
-		return fmt.Sprintf("Agent profile: %s\nVerified launcher: OpenAI Codex CLI (direct parent)\n\n%s\n\nThe connected stdio client will receive OpenAI model IDs.", grant.profile.snapshot.Name, message)
+		return fmt.Sprintf("Agent profile: %s\nVerified launcher: %s (direct parent)\n\n%s\n\nThe connected stdio client will receive OpenAI model IDs.",
+			grant.profile.snapshot.Name, grant.profile.launcherLabel(), message)
 	}
 	return message + "\n\nThe connected stdio client will receive OpenAI model IDs. The client's identity is unverified."
 }
@@ -81,7 +81,8 @@ type actionReader interface {
 type agentApproval func(context.Context, agentGrant) bool
 type actionOpen func(agentGrant) (actionReader, error)
 
-func runAgentModels(ctx context.Context, args []string, out io.Writer) error {
+// RunModels serves a manually scoped model-list session over stdio.
+func RunModels(ctx context.Context, args []string, out io.Writer) error {
 	grant, err := parseModelGrant(args)
 	if err != nil {
 		return err
@@ -106,7 +107,7 @@ func serveAgentSession(ctx context.Context, grant agentGrant, in io.ReadCloser, 
 	if profile, ok := grant.apiProfile(); ok {
 		err = mcp.ServeAPIRead(serveCtx, in, out, profile.Field != "", handle)
 	} else {
-		err = mcp.ServeModels(serveCtx, in, out, handle)
+		err = mcp.ServeModels(serveCtx, in, out, grant.profile != nil, handle)
 	}
 	if serveCtx.Err() != nil || errors.Is(err, mcp.ErrDenied) {
 		return nil
@@ -151,7 +152,7 @@ func (s *agentSession) start(ctx context.Context, stop context.CancelFunc) error
 		Method: "GET", Cap: s.grant.cap, ExpiresAt: deadline,
 	}
 	if s.grant.profile != nil {
-		metadata.Agent = agentprofile.AgentCodex
+		metadata.Agent = s.grant.profile.snapshot.Agent
 		metadata.Profile = s.grant.profile.snapshot.Name
 	}
 	if profile, ok := s.grant.apiProfile(); ok {

@@ -11,11 +11,15 @@ import "C"
 import (
 	"context"
 	"embed"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
+	"os/signal"
 	"sync"
+	"syscall"
 
+	"agent-security/internal/agenthost"
 	"agent-security/internal/github"
 	"agent-security/internal/vault"
 	"github.com/wailsapp/wails/v2"
@@ -28,7 +32,18 @@ import (
 var assets embed.FS
 
 func main() {
-	state, err := desktopState(os.Args[1:])
+	args := os.Args[1:]
+	if len(args) >= 2 && args[0] == "agent" && args[1] == "profile" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := agenthost.RunProfile(ctx, args[2:], os.Stdout)
+		stop()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	state, err := desktopState(args)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -126,6 +141,7 @@ func (a *App) startVault(ctx context.Context) {
 	a.credentials = &credentialActions{
 		store:         vault.Store{},
 		promptSecret:  promptCredentialSecret,
+		confirmAPI:    confirmAPICredential,
 		confirmRemove: confirmRemoveCredential,
 	}
 }

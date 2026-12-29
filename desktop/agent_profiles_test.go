@@ -5,11 +5,25 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"agent-security/internal/agentprofile"
 )
+
+func TestDesktopAgentExecutable(t *testing.T) {
+	app := newApp("unused", true)
+	t.Cleanup(app.close)
+	want, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path, err := app.AgentExecutable(); err != nil || !filepath.IsAbs(path) || path != want {
+		t.Fatalf("executable = %q, %v, want %q", path, err, want)
+	}
+}
 
 func TestDesktopAgentProfiles(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

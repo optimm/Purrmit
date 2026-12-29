@@ -1,21 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { createAgentProfile, deleteAgentProfile, errorText, listAgentProfiles, listCredentials, localNamePattern, type AgentProfile } from './control';
-import { Badge, Card, Icon } from './ui';
+import { agentExecutable, agentLabels, createAgentProfile, deleteAgentProfile, errorText, listAgentProfiles, listCredentials, localNamePattern, type AgentProfile, type Agent, type APIMethod } from './control';
+import { validEndpoint, endpointHint } from './api-endpoint';
+import { Card, Icon } from './ui';
 
-const dnsLabel = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
-const endpointPattern = new RegExp(
-  `^https://(?:${dnsLabel}\\.)+([a-z](?:[a-z0-9-]{0,61}[a-z0-9])?)(/[A-Za-z0-9._~/-]*)$`,
-);
-const reservedSuffixes = new Set(['alt', 'arpa', 'example', 'internal', 'invalid', 'local', 'localhost', 'onion', 'test']);
 const fieldPattern = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-
-function validEndpoint(value: string) {
-  const match = endpointPattern.exec(value);
-  if (!match || match[0] !== value || value.length > 200 || reservedSuffixes.has(match[1])) return false;
-  const path = match[2];
-  const segments = path.slice(1, path.endsWith('/') ? -1 : undefined);
-  return path === '/' || segments.split('/').every(part => part !== '' && part !== '.' && part !== '..');
-}
 
 export function AgentProfiles() {
   const [profiles, setProfiles] = useState<AgentProfile[] | null>(null);
@@ -27,8 +15,11 @@ export function AgentProfiles() {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [credential, setCredential] = useState('');
+  const [agent, setAgent] = useState<Agent>('codex');
+  const [executable, setExecutable] = useState('');
+  const [executableError, setExecutableError] = useState('');
   const [action, setAction] = useState<AgentProfile['Action']>('openai.models.list');
-  const [method, setMethod] = useState<'GET' | 'HEAD'>('GET');
+  const [method, setMethod] = useState<APIMethod>('GET');
   const [endpoint, setEndpoint] = useState('');
   const [field, setField] = useState('');
   const [cap, setCap] = useState('3');
@@ -62,8 +53,16 @@ export function AgentProfiles() {
     pending.current = true;
     setBusy('list');
     setCredentialError('');
+    setExecutableError('');
     try {
-      await Promise.all([loadProfiles(), listCredentials().then(setCredentials, error => setCredentialError(errorText(error)))]);
+      await Promise.all([
+        loadProfiles(),
+        listCredentials().then(setCredentials, error => setCredentialError(errorText(error))),
+        agentExecutable().then(setExecutable, error => {
+          setExecutable('');
+          setExecutableError(errorText(error));
+        }),
+      ]);
     } finally {
       pending.current = false;
       setBusy('');
@@ -75,6 +74,7 @@ export function AgentProfiles() {
   function openForm() {
     setName('');
     setCredential('');
+    setAgent('codex');
     setAction('openai.models.list');
     setMethod('GET');
     setEndpoint('');
@@ -92,7 +92,7 @@ export function AgentProfiles() {
     setBusy('save');
     setFeedback(null);
     try {
-      const limits = { Name: name, Agent: 'codex' as const, Credential: credential, Cap: Number(cap), Minutes: Number(minutes) };
+      const limits = { Name: name, Agent: agent, Credential: credential, Cap: Number(cap), Minutes: Number(minutes) };
       await createAgentProfile(customAPI
         ? { ...limits, Action: 'api.read', Method: method, Endpoint: endpoint, ...(method === 'GET' && field ? { Field: field } : {}) }
         : { ...limits, Action: 'openai.models.list' });
@@ -125,8 +125,8 @@ export function AgentProfiles() {
     }
   }
 
-  return <Card title="Agent permission profiles" aside={<Badge>Codex CLI</Badge>}>
-    <p className="sub">Set reusable limits for OpenAI model listing or a custom HTTPS API read. The signed Codex CLI must launch Purrmit directly. Each MCP session requires native approval before it gets access.</p>
+  return <Card title="Agent permission profiles">
+    <p className="sub">Set limits for OpenAI model listing or a custom HTTPS API read. Each profile applies to the selected launcher and requires native approval for each MCP session.</p>
     <div className="actions">
       <button className="btn" type="button" disabled={!!busy} onClick={() => void refresh()} aria-label="Refresh agent profiles and credentials">
         <Icon name="refresh"/>{busy === 'list' ? 'Refreshing…' : 'Refresh'}
@@ -136,12 +136,12 @@ export function AgentProfiles() {
       </button>}
     </div>
     {credentialError ? <p className="feedback error profile-feedback" role="alert">Couldn’t load credentials. {credentialError}</p> :
-      credentials?.length === 0 && <p className="small profile-feedback">Enroll a credential with the Purrmit CLI, then refresh. Use <code>vault add NAME --stdin</code> for OpenAI or <code>vault add-api NAME METHOD URL --stdin</code> for a custom API.</p>}
+      credentials?.length === 0 && <p className="small profile-feedback">Add a credential in Vault, then refresh.</p>}
     {creating && <form className="agent-profile-form" onSubmit={save}>
       <fieldset disabled={!!busy}>
         <div className="form-layout">
           <label className="form-resource"><span className="label">Profile name</span>
-            <input value={name} onChange={event => setName(event.target.value)} required maxLength={63} placeholder="codex-models"
+            <input value={name} onChange={event => setName(event.target.value)} required maxLength={63} placeholder="openai-models"
               autoComplete="off" autoCapitalize="none" spellCheck={false} aria-describedby="agent-profile-name-hint"
               aria-invalid={!!duplicate || (name !== '' && !localNamePattern.test(name))}/>
             <small className="field-hint" id="agent-profile-name-hint">{duplicate ? 'An agent profile with this name already exists.' :
@@ -155,6 +155,12 @@ export function AgentProfiles() {
           </label>
         </div>
         <div className="profile-fields">
+          <label><span className="label">Agent launcher</span>
+            <select value={agent} onChange={event => setAgent(event.target.value as Agent)}>
+              <option value="codex">{agentLabels.codex}</option>
+              <option value="claude">{agentLabels.claude}</option>
+            </select>
+          </label>
           <label><span className="label">Action</span>
             <select value={action} onChange={event => {
               setAction(event.target.value as AgentProfile['Action']);
@@ -172,12 +178,12 @@ export function AgentProfiles() {
           </label>
         </div>
         <p id="agent-profile-credential-hint" className="small profile-feedback">{customAPI
-          ? <>Choose a name enrolled with <code>purrmit vault add-api NAME METHOD URL --stdin</code>. The selected method and URL must match enrollment exactly. The list may include credentials for other uses.</>
-          : 'Choose an OpenAI key added using the Purrmit CLI. Keys created in Vault use the desktop’s Keychain access controls.'}</p>
+          ? 'Choose a custom API credential. Use the exact method and URL saved in Vault.'
+          : 'Choose a credential containing an OpenAI API key.'}</p>
         {customAPI && <div className="profile-fields agent-api-fields">
           <label><span className="label">HTTP method</span>
             <select value={method} onChange={event => {
-              setMethod(event.target.value as 'GET' | 'HEAD');
+              setMethod(event.target.value as APIMethod);
               setField('');
             }}>
               <option value="GET">GET</option>
@@ -188,7 +194,7 @@ export function AgentProfiles() {
             <input value={endpoint} onChange={event => setEndpoint(event.target.value)} required maxLength={200}
               placeholder="https://api.example.com/v1/status" autoComplete="off" autoCapitalize="none" spellCheck={false}
               aria-describedby="agent-profile-endpoint-hint" aria-invalid={endpoint !== '' && !endpointValid}/>
-            <small className="field-hint" id="agent-profile-endpoint-hint">Use a lowercase public hostname and include a path, even if it is only <code>/</code>. The whole URL can be up to 200 characters. Omit ports, queries and fragments.</small>
+            <small className="field-hint" id="agent-profile-endpoint-hint">{endpointHint}</small>
           </label>
           {method === 'GET' && <label className="agent-api-field"><span className="label">Top-level JSON field (optional)</span>
             <input value={field} onChange={event => setField(event.target.value)} maxLength={64} placeholder="state"
@@ -209,23 +215,55 @@ export function AgentProfiles() {
     <section className="credential-list" aria-labelledby="agent-profiles-heading">
       <div className="credential-list-header"><h3 id="agent-profiles-heading">Saved agent profiles</h3></div>
       {profileError && <p className="feedback error profile-feedback" role="alert">Couldn’t load agent profiles. {profileError}</p>}
+      {executableError && <p className="feedback error profile-feedback" role="alert">Couldn’t load the desktop executable path. {executableError}</p>}
       {!profiles && !profileError && <p className="credential-empty small" role="status">Loading agent profiles…</p>}
       {profiles?.length === 0 && !profileError && <p className="credential-empty small">No agent profiles saved.</p>}
       {!!profiles?.length && <ul className="agent-profile-list">
         {profiles.map(profile => <li className="profile-row" key={profile.Name}>
           <div className="profile-row-main">
             <div><strong>{profile.Name}</strong>
-              <p className="small">{profile.Credential} · Up to {profile.Minutes} min · {profile.Cap} upstream {profile.Cap === 1 ? 'attempt' : 'attempts'}</p>
+              <p className="small">{agentLabels[profile.Agent]} · {profile.Credential} · Up to {profile.Minutes} min · {profile.Cap} upstream {profile.Cap === 1 ? 'attempt' : 'attempts'}</p>
               <p className="small">{profile.Action === 'api.read'
                 ? <><code>{profile.Method} {profile.Endpoint}</code> · {profile.Field ? <>Field <code>{profile.Field}</code></> : 'Status only'}</>
                 : 'List OpenAI models'}</p>
-              <code className="agent-profile-command">purrmit agent profile {profile.Name}</code>
             </div>
             <button className="btn danger" type="button" disabled={!!busy || !!profileError} aria-label={`Remove agent profile ${profile.Name}`}
               onClick={() => void remove(profile.Name)}>{busy === `remove:${profile.Name}` ? 'Removing…' : 'Remove…'}</button>
           </div>
+          {executable && <ProfileConfig profile={profile} executable={executable}/>}
         </li>)}
       </ul>}
     </section>
   </Card>;
+}
+
+function ProfileConfig({profile, executable}: {profile: AgentProfile; executable: string}) {
+  const [notice, setNotice] = useState('');
+  const args = ['agent', 'profile', profile.Name];
+  const codex = profile.Agent === 'codex';
+  // TOML basic strings share JSON escapes except that TOML also requires DEL to be escaped.
+  const command = JSON.stringify(executable).replaceAll('\x7f', '\\u007F');
+  const config = codex
+    ? `[mcp_servers.${profile.Name}]\ncommand = ${command}\nargs = ${JSON.stringify(args)}`
+    : JSON.stringify({ mcpServers: { [profile.Name]: { type: 'stdio', command: executable, args } } }, null, 2);
+
+  async function copy() {
+    try {
+      if (!(await window.runtime?.ClipboardSetText?.(config))) throw new Error();
+      setNotice('Copied MCP configuration.');
+    } catch {
+      setNotice('Couldn’t copy automatically. Select and copy the configuration below.');
+    }
+  }
+
+  return <details className="agent-profile-config" onToggle={event => { if (!event.currentTarget.open) setNotice(''); }}>
+    <summary>MCP configuration</summary>
+    <p className="small">{codex
+      ? <>Add this to <code>~/.codex/config.toml</code>.</>
+      : <>Add this server to your project’s <code>.mcp.json</code>.</>} The signed {agentLabels[profile.Agent]} process must launch Purrmit directly.</p>
+    <p className="small">This path uses the desktop’s Keychain access. For a CLI-added credential, replace it with the absolute path to the <code>bin/purrmit</code> that added it.</p>
+    <pre><code>{config}</code></pre>
+    <button className="btn" type="button" onClick={() => void copy()}>Copy MCP configuration</button>
+    {notice && <p className="small" role="status">{notice}</p>}
+  </details>;
 }

@@ -97,7 +97,7 @@ func validScope(s Session) bool {
 		return false
 	}
 	switch s.Agent {
-	case agentprofile.AgentCodex:
+	case agentprofile.AgentCodex, agentprofile.AgentClaude:
 		if !vault.ValidName(s.Profile) {
 			return false
 		}

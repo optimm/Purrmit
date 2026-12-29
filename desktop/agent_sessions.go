@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"agent-security/internal/agentactivity"
+	"agent-security/internal/agentprofile"
 )
 
 var (
@@ -46,8 +47,11 @@ func (a *App) RevokeAgentSession(id string) error {
 	}
 	session := sessions[index]
 	client := "Unverified stdio client"
-	if session.Profile != "" {
+	switch session.Agent {
+	case agentprofile.AgentCodex:
 		client = "Codex profile " + session.Profile
+	case agentprofile.AgentClaude:
+		client = "Claude Code profile " + session.Profile
 	}
 	message := fmt.Sprintf("%s\nCredential %s\nAction %s %s\n\nRevoking this session blocks future attempts. The server may still complete requests it already received.",
 		client, session.Credential, session.Method, session.Action)
