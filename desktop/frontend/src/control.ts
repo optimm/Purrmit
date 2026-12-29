@@ -37,6 +37,13 @@ export type AgentProfile = {
   | { Action: 'openai.models.list' }
   | { Action: 'api.read'; Method: 'GET' | 'HEAD'; Endpoint: string; Field?: string }
 );
+export type AgentSessionEvent = { At: string; Decision: string; Reason: string; Attempt: number };
+export type AgentSession = {
+  ID: string; Agent: 'codex' | 'unverified'; Profile: string; Credential: string;
+  Action: string; Method: string; StartedAt: string; ExpiresAt: string; Cap: number; Attempts: number;
+  Status: 'active' | 'revoked' | 'expired' | 'exhausted' | 'denied' | 'closed';
+  Events: List<AgentSessionEvent>;
+};
 export type Overview = {
   Policy: Policy; Pending: List<Preview>; Grants: List<Grant>; RuntimeEnabled: boolean; More: boolean;
   Profiles?: List<AccessProfile>; Credential: string;
@@ -69,6 +76,8 @@ declare global {
       ListCredentials: () => Promise<string[]>;
       AddCredential: (name: string) => Promise<void>;
       RemoveCredential: (name: string) => Promise<void>;
+      ListAgentSessions: () => Promise<AgentSession[] | null>;
+      RevokeAgentSession: (id: string) => Promise<void>;
       ListAgentProfiles: () => Promise<AgentProfile[] | null>;
       CreateAgentProfile: (profile: AgentProfile) => Promise<void>;
       DeleteAgentProfile: (name: string) => Promise<void>;
@@ -76,6 +85,18 @@ declare global {
       ManagedOffline: () => Promise<boolean>;
     } } };
   }
+}
+
+export async function listAgentSessions(): Promise<AgentSession[]> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.ListAgentSessions) throw new Error('Open Purrmit in its native desktop window.');
+  return (await bridge.ListAgentSessions()) ?? [];
+}
+
+export async function revokeAgentSession(id: string): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.RevokeAgentSession) throw new Error('Open Purrmit in its native desktop window.');
+  await bridge.RevokeAgentSession(id);
 }
 
 export async function listAgentProfiles(): Promise<AgentProfile[]> {

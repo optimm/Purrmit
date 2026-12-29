@@ -13,6 +13,7 @@ import (
 )
 
 func TestModelSessionExpiresOnIdleOSPipe(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	// Raw OS pipes begin in blocking mode, as inherited MCP stdin does.
 	var fd [2]int
 	if err := unix.Pipe(fd[:]); err != nil {

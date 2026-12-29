@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-security/internal/agentactivity"
 	"agent-security/internal/agentprofile"
 	"agent-security/internal/mcp"
 	"agent-security/internal/vault"
@@ -97,13 +98,7 @@ func serveAgentSession(ctx context.Context, grant agentGrant, in io.ReadCloser, 
 	})
 	defer closeStreams()
 	session := agentSession{grant: grant, audit: audit, approve: approve, open: open}
-	defer session.closeReader()
-	defer func() {
-		if session.stopExpiry != nil {
-			session.stopExpiry()
-			session.stopGrant()
-		}
-	}()
+	defer session.end()
 	handle := func() mcp.Result {
 		return session.call(serveCtx, stop)
 	}
@@ -123,16 +118,19 @@ func serveAgentSession(ctx context.Context, grant agentGrant, in io.ReadCloser, 
 }
 
 type agentSession struct {
-	grant      agentGrant
-	audit      io.Writer
-	approve    agentApproval
-	open       actionOpen
-	grantCtx   context.Context
-	stopGrant  context.CancelFunc
-	stopExpiry func() bool
-	reader     actionReader
-	attempts   int
-	closedFor  string
+	grant        agentGrant
+	audit        io.Writer
+	approve      agentApproval
+	open         actionOpen
+	grantCtx     context.Context
+	stopGrant    context.CancelCauseFunc
+	stopDeadline context.CancelFunc
+	stopExpiry   func() bool
+	watchDone    chan struct{}
+	id           string
+	reader       actionReader
+	attempts     int
+	closedFor    string
 }
 
 func (s *agentSession) closeReader() {
@@ -140,6 +138,78 @@ func (s *agentSession) closeReader() {
 		s.reader.Close()
 		s.reader = nil
 	}
+}
+
+func (s *agentSession) start(ctx context.Context, stop context.CancelFunc) error {
+	deadline := time.Now().Add(s.grant.duration)
+	expiryCtx, stopDeadline := context.WithDeadlineCause(ctx, deadline, agentactivity.ErrExpired)
+	s.stopDeadline = stopDeadline
+	s.grantCtx, s.stopGrant = context.WithCancelCause(expiryCtx)
+	s.stopExpiry = context.AfterFunc(s.grantCtx, stop)
+	metadata := agentactivity.Session{
+		Agent: "unverified", Credential: s.grant.name, Action: agentprofile.ActionModelsList,
+		Method: "GET", Cap: s.grant.cap, ExpiresAt: deadline,
+	}
+	if s.grant.profile != nil {
+		metadata.Agent = agentprofile.AgentCodex
+		metadata.Profile = s.grant.profile.snapshot.Name
+	}
+	if profile, ok := s.grant.apiProfile(); ok {
+		metadata.Action, metadata.Method = profile.Action, profile.Method
+	}
+	id, err := agentactivity.Start(metadata)
+	if err != nil {
+		return err
+	}
+	s.id = id
+	s.watchDone = make(chan struct{})
+	go s.watch()
+	return nil
+}
+
+func (s *agentSession) watch() {
+	defer close(s.watchDone)
+	ticker := time.NewTicker(300 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.grantCtx.Done():
+			return
+		case <-ticker.C:
+			err := agentactivity.Check(s.id)
+			// Finish can make the session terminal before MCP writes its last response.
+			if errors.Is(err, agentactivity.ErrExhausted) || errors.Is(err, agentactivity.ErrDenied) {
+				return
+			}
+			if err != nil {
+				s.stopGrant(err)
+				return
+			}
+		}
+	}
+}
+
+func (s *agentSession) end() {
+	reason := s.closedFor
+	if s.grantCtx != nil {
+		if s.grantCtx.Err() != nil {
+			reason = activityReason(context.Cause(s.grantCtx))
+		}
+		s.stopExpiry()
+		s.stopGrant(nil)
+		s.stopDeadline()
+	}
+	s.closeReader()
+	if s.watchDone == nil {
+		return
+	}
+	<-s.watchDone
+	switch reason {
+	case "expired", "interrupted", "vault_unavailable", "launcher_unverified", "profile_unavailable", "profile_changed", "activity_unavailable":
+	default:
+		reason = "disconnected"
+	}
+	_ = agentactivity.End(s.id, reason)
 }
 
 func (s *agentSession) call(ctx context.Context, stop context.CancelFunc) mcp.Result {
@@ -154,13 +224,17 @@ func (s *agentSession) call(ctx context.Context, stop context.CancelFunc) mcp.Re
 			s.closedFor = "approval_denied"
 			return s.deny(s.closedFor)
 		}
-		s.grantCtx, s.stopGrant = context.WithTimeout(ctx, s.grant.duration)
-		s.stopExpiry = context.AfterFunc(s.grantCtx, stop)
+		if err := s.start(ctx, stop); err != nil {
+			return s.deny(activityReason(err))
+		}
 		if !s.profileCurrent() {
 			return s.deny(s.closedFor)
 		}
 		if s.grantCtx.Err() != nil {
 			return s.deny(s.cancellationReason())
+		}
+		if err := agentactivity.Check(s.id); err != nil {
+			return s.deny(activityReason(err))
 		}
 		s.log("approved", "")
 		s.reader = openActionReader(s.grantCtx, s.grant, s.open)
@@ -178,20 +252,39 @@ func (s *agentSession) call(ctx context.Context, stop context.CancelFunc) mcp.Re
 	if s.grantCtx.Err() != nil {
 		return s.deny(s.cancellationReason())
 	}
+	if err := agentactivity.Begin(s.id); err != nil {
+		return s.deny(activityReason(err))
+	}
 	s.attempts++
-	data, err := s.reader.Read(s.grantCtx)
+	var data []string
+	var err error
+	if s.grantCtx.Err() == nil {
+		data, err = s.reader.Read(s.grantCtx)
+	}
+	reason := ""
+	if _, isAPI := s.grant.apiProfile(); isAPI && !s.profileCurrent() {
+		reason = s.closedFor
+	}
+	if s.grantCtx.Err() != nil {
+		reason = s.cancellationReason()
+	} else if reason == "" && err != nil {
+		reason = "upstream_unavailable"
+	}
+	if reason == "revoked" || reason == "activity_unavailable" {
+		return s.deny(reason)
+	}
+	if finishErr := agentactivity.Finish(s.id, reason == "", reason); finishErr != nil {
+		return s.deny(activityReason(finishErr))
+	}
+	if reason != "" {
+		return s.deny(reason)
+	}
 	if s.attempts == s.grant.cap {
 		s.closedFor = "cap_exhausted"
 		s.closeReader()
 	}
-	if _, isAPI := s.grant.apiProfile(); isAPI && !s.profileCurrent() {
-		return s.deny(s.closedFor)
-	}
 	if s.grantCtx.Err() != nil {
 		return s.deny(s.cancellationReason())
-	}
-	if err != nil {
-		return s.deny("upstream_unavailable")
 	}
 	s.log("allowed", "")
 	return mcp.Result{Decision: "allowed", Data: data}
@@ -210,13 +303,26 @@ func (s *agentSession) profileCurrent() bool {
 }
 
 func (s *agentSession) cancellationReason() string {
-	if errors.Is(s.grantCtx.Err(), context.DeadlineExceeded) {
+	return activityReason(context.Cause(s.grantCtx))
+}
+
+func activityReason(err error) string {
+	switch {
+	case errors.Is(err, agentactivity.ErrRevoked):
+		return "revoked"
+	case errors.Is(err, agentactivity.ErrExpired):
 		return "expired"
+	case errors.Is(err, agentactivity.ErrExhausted):
+		return "cap_exhausted"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "interrupted"
+	default:
+		return "activity_unavailable"
 	}
-	return "interrupted"
 }
 
 func (s *agentSession) deny(reason string) mcp.Result {
+	s.closedFor = reason
 	s.log("denied", reason)
 	return mcp.Result{Decision: "denied", Reason: reason}
 }

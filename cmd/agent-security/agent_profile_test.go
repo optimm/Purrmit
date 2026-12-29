@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"strings"
 	"testing"
 	"time"
 
+	"agent-security/internal/agentactivity"
 	"agent-security/internal/agentprofile"
 )
 
@@ -104,6 +106,7 @@ func TestAPIProfileSession(t *testing.T) {
 		{name: "field changed during request", reason: "profile_changed", wantOpens: 1, wantReads: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
 			current := profile
 			load := func(string) (agentprofile.Profile, error) { return current, nil }
 			verify := func() bool { return true }
@@ -170,11 +173,35 @@ func TestAPIProfileSession(t *testing.T) {
 					t.Fatal("audit exposed scope or upstream data")
 				}
 			}
+			sessions, err := agentactivity.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "cancelled" {
+				if len(sessions) != 0 {
+					t.Fatal("rejected approval created a session")
+				}
+				return
+			}
+			if len(sessions) != 1 || sessions[0].Profile != profile.Name || sessions[0].Agent != agentprofile.AgentCodex ||
+				sessions[0].Action != agentprofile.ActionAPIRead || sessions[0].Method != profile.Method || sessions[0].Attempts != tc.wantReads {
+				t.Fatalf("unexpected API session activity: %+v", sessions)
+			}
+			activity, err := json.Marshal(sessions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, private := range []string{endpoint, field, result} {
+				if strings.Contains(string(activity), private) {
+					t.Fatal("activity exposed private scope or upstream data")
+				}
+			}
 		})
 	}
 }
 
 func TestProfileSessionRevalidatesLauncherAndScope(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	for _, tc := range []struct {
 		name           string
 		staleStage     string

@@ -20,16 +20,14 @@ function ReadPanel({result, dismiss}: {result: ReadResult; dismiss: () => void})
   </Card>;
 }
 
-export function Sessions({grants, runtime, operation, read, readID, dismiss, act, review, activity}: {
+export function Sessions({grants, runtime, operation, read, readID, dismiss, act, review}: {
   grants: Grant[]; runtime: boolean; operation: {name: 'Run' | 'Revoke'; id: string} | null;
   read: TransientRead | null; readID: string | null; dismiss: () => void;
   act: (name: 'Run' | 'Read' | 'Revoke', id: string) => void;
-  review: (version: number) => void; activity: () => void;
+  review: (version: number) => void;
 }) {
   return <>
-    <Heading kicker="Granted access" title="Sessions" action={<button className="btn" onClick={activity}><Icon name="activity"/>View activity</button>}>
-      Start a scoped run or read, track its shared budget, and revoke access.
-    </Heading>
+    <h2 className="workspace-section-title">GitHub sessions</h2>
     {grants.length === 0 && <Empty title="No approved sessions">Approving a request creates a session here.</Empty>}
     {grants.map(({Receipt: receipt, HumanOnly: humanOnly, Run: run}) => {
       const id = receipt.RootGrantID;
@@ -270,7 +268,7 @@ export function Profiles({policy, credential, runtime, profiles, busy, create, r
 
 export function Activity({grants}: {grants: Grant[]}) {
   return <>
-    <Heading kicker="Audit trail" title="Activity">Review approvals, session outcomes, and recorded broker calls.</Heading>
+    <h2 className="workspace-section-title">GitHub receipts</h2>
     {grants.length === 0 && <Empty title="No receipts yet">Approving a request creates an audit receipt.</Empty>}
     {grants.map(({Receipt: receipt}) => <Card key={receipt.RootGrantID} title={<Repo resource={receipt.Resource}>Receipt · Request {receipt.Version}</Repo>}
       aside={<Badge tone={receipt.EndReason === 'active' ? 'green' : 'neutral'}>{words(receipt.EndReason)}</Badge>}>

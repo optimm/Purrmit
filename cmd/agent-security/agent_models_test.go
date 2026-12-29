@@ -7,10 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"agent-security/internal/agentactivity"
 )
 
 const modelHandshake = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}
@@ -69,6 +73,7 @@ func TestParseModelGrant(t *testing.T) {
 }
 
 func TestModelSessionDecisions(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	privateError := errors.New("private-upstream-body")
 	for _, tc := range []struct {
 		name           string
@@ -135,6 +140,7 @@ func TestModelSessionDecisions(t *testing.T) {
 }
 
 func TestModelSessionExpiryAndInterrupt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	for _, tc := range []struct {
 		name        string
 		interrupt   bool
@@ -229,6 +235,7 @@ func TestModelSessionExpiryAndInterrupt(t *testing.T) {
 }
 
 func TestModelSessionExpiryIncludesOpeningVault(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	opening := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
@@ -279,5 +286,129 @@ func TestModelSessionExpiryIncludesOpeningVault(t *testing.T) {
 	case <-dispatched:
 		t.Fatal("late credential reader dispatched")
 	default:
+	}
+}
+
+func TestModelSessionRevocationAndStorageLoss(t *testing.T) {
+	for _, mode := range []string{"idle", "during request", "before finish", "storage unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			input, client := io.Pipe()
+			defer client.Close()
+			serverOutput, output := io.Pipe()
+			defer serverOutput.Close()
+			defer output.Close()
+			started := make(chan struct{})
+			closed := make(chan struct{})
+			release := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				done <- serveAgentSession(ctx, agentGrant{name: "dedicated", cap: 2, duration: 5 * time.Second}, input, output, io.Discard,
+					func(context.Context, agentGrant) bool { return true }, func(agentGrant) (actionReader, error) {
+						return actionReaderFixture{
+							list: func(callCtx context.Context) ([]string, error) {
+								close(started)
+								switch mode {
+								case "during request", "storage unavailable":
+									<-callCtx.Done()
+								case "before finish":
+									select {
+									case <-release:
+									case <-callCtx.Done():
+									}
+								}
+								return []string{"fixture-model"}, nil
+							},
+							close: func() { close(closed) },
+						}, nil
+					})
+			}()
+			responses := make(chan string, 2)
+			go func() {
+				defer close(responses)
+				scanner := bufio.NewScanner(serverOutput)
+				for scanner.Scan() {
+					responses <- scanner.Text()
+				}
+			}()
+			if _, err := io.WriteString(client, modelHandshake+modelCall(2)); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("dispatch did not start")
+			}
+			if mode == "idle" {
+				<-responses // initialize
+				select {
+				case result := <-responses:
+					if !strings.Contains(result, "fixture-model") {
+						t.Fatalf("missing completed response: %s", result)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("first response did not arrive")
+				}
+			}
+			sessions, err := agentactivity.List()
+			if err != nil || len(sessions) != 1 {
+				t.Fatalf("expected one active session, got %+v, %v", sessions, err)
+			}
+			session := sessions[0]
+			if session.Agent != "unverified" || session.Profile != "" || session.Credential != "dedicated" ||
+				session.Method != "GET" || session.Action != "openai.models.list" || session.Attempts != 1 {
+				t.Fatalf("unexpected charged session: %+v", session)
+			}
+			wantError := agentactivity.ErrRevoked
+			if mode == "storage unavailable" {
+				wantError = agentactivity.ErrUnavailable
+				if err := os.Chmod(filepath.Join(home, ".purrmit", "activity"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := agentactivity.Revoke(session.ID); err != nil {
+				t.Fatal(err)
+			}
+			close(release)
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("MCP session did not stop")
+			}
+			select {
+			case <-closed:
+			default:
+				t.Fatal("session shutdown did not close credential reader")
+			}
+			_ = output.Close()
+			for response := range responses {
+				if strings.Contains(response, "fixture-model") {
+					t.Fatalf("released response after session became unavailable: %s", response)
+				}
+			}
+			if err := agentactivity.Check(session.ID); !errors.Is(err, wantError) {
+				t.Fatalf("session check = %v, want %v", err, wantError)
+			}
+		})
+	}
+}
+
+func TestModelSessionActivityUnavailableBeforeVault(t *testing.T) {
+	t.Setenv("HOME", "")
+	opened := false
+	out := &modelOutput{}
+	input := io.NopCloser(strings.NewReader(modelHandshake + modelCall(2)))
+	err := serveAgentSession(context.Background(), agentGrant{name: "dedicated", cap: 2, duration: time.Second}, input, out, io.Discard,
+		func(context.Context, agentGrant) bool { return true }, func(agentGrant) (actionReader, error) {
+			opened = true
+			return nil, errors.New("unexpected vault access")
+		})
+	if err != nil || opened || !strings.Contains(out.String(), "activity_unavailable") {
+		t.Fatalf("err %v, opened vault %t, output %s", err, opened, out)
 	}
 }
