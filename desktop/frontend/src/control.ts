@@ -59,10 +59,25 @@ declare global {
       EventsOn: (event: 'desk:review' | 'desk:hidden', listener: () => void) => () => void;
     };
     go?: { main?: { App?: Bridge & Record<KeyOperation, (id: string) => Promise<void>> & {
+      ListCredentials: () => Promise<string[]>;
+      AddCredential: (name: string) => Promise<void>;
+      RemoveCredential: (name: string) => Promise<void>;
       SetupAvailable: () => Promise<boolean>;
       ManagedOffline: () => Promise<boolean>;
     } } };
   }
+}
+
+export async function listCredentials(): Promise<string[]> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.ListCredentials) throw new Error('Open Purrmit in its native desktop window.');
+  return (await bridge.ListCredentials()) ?? [];
+}
+
+export async function changeCredential(method: 'AddCredential' | 'RemoveCredential', name: string): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.[method]) throw new Error('Open Purrmit in its native desktop window.');
+  await bridge[method](name);
 }
 
 export async function manageAppKey(method: KeyOperation, id: string): Promise<void> {

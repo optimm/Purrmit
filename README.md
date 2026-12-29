@@ -132,9 +132,15 @@ Profiles are request templates for the trusted workspace operator. The broker su
 
 In **Approvals**, choose **New request** and select a saved **Access profile**. The access mode is fixed by the profile. You can shorten the lifetime, lower the cap, or omit allowed check results before creating a preview. **Manual request** is also available. Review the profile name and the exact permissions, limits, and digest before approving. Deleting a profile removes it from future requests. Pending previews and issued grants keep the permissions and limits they already carry.
 
+### Store a local credential in Vault
+
+Open **Vault**, enter a public credential name in **Local credentials**, and choose **Add credential…**. Use 1 to 63 characters, beginning with a lowercase letter, followed by lowercase letters, digits, underscores, or hyphens. Enter the secret in the native macOS password dialog. It accepts 1 to 4096 UTF-8 bytes and saves the value in the macOS user's default Keychain. Adding an existing name fails.
+
+The desktop shows only public names. **Refresh** checks Keychain again. **Remove…** opens a native confirmation. Desktop and CLI items have separate creator access controls, so use the creator that added an item to remove it. Vault works without a connected workspace and provides storage only, with no secret retrieval, broker access, or agent access.
+
 ### Manage a GitHub App key in Vault
 
-Open **Vault**, enter the decimal GitHub App ID, and choose **Add from PEM…**. Select the GitHub App's RSA private key PEM in the macOS file picker. The desktop validates the PEM locally and adds it to the default Keychain for your macOS user under service `agent-security.github-app` and account equal to the App ID. Keychain items are shared across workspaces for that user. Add preserves an existing item for the same ID. Keep the source PEM out of command arguments, environment variables, repository files, and Docker configuration.
+Open **Vault**, expand **GitHub App**, enter the decimal GitHub App ID, and choose **Add from PEM…**. Select the GitHub App's RSA private key PEM in the macOS file picker. The desktop validates the PEM locally and adds it to the default Keychain for your macOS user under service `agent-security.github-app` and account equal to the App ID. Keychain items are shared across workspaces for that user. Add preserves an existing item for the same ID. Keep the source PEM out of command arguments, environment variables, repository files, and Docker configuration.
 
 Choose **Verify local key** to check whether the desktop can read a valid RSA private key for that ID. Verification makes no GitHub request and does not verify the App installation, repository, or permissions. **Remove key…** opens a native confirmation and can remove only a key added through the desktop. Manage manually created items in Keychain Access.
 

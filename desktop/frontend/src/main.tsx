@@ -337,7 +337,7 @@ function App() {
       </header>
       <div className="view" ref={viewport}>
         <div className="page">
-          <div hidden={view !== 'vault'}><Vault app={app} policy={overview?.Policy}/></div>
+          <div hidden={view !== 'vault'}><Vault active={view === 'vault'} app={app} policy={overview?.Policy}/></div>
           {view === 'vault' ? null : !overview ? connecting ? <Empty title="Connecting to the broker">Loading workspace policy and receipts.</Empty> :
             setupAvailable ? <WorkspaceSetup starting={starting} error={setupError} start={() => void startOffline()} retry={() => void refresh(true)}/> :
             <Empty title="Broker disconnected">

@@ -32,8 +32,9 @@ type App struct {
 	selected string
 	owned    *offlineBroker
 
-	vaultMu sync.Mutex
-	vault   *vaultActions
+	vaultMu     sync.Mutex
+	vault       *vaultActions
+	credentials *credentialActions
 }
 
 func newApp(state string, defaultState bool) *App {

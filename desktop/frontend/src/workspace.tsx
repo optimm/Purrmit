@@ -1,6 +1,7 @@
 import React, { useState, type FormEvent } from 'react';
 import { at, errorText, manageAppKey, maxMinutesIn, minutesIn, permitsChecks, scopeText, words, type AccessProfile, type AppConfig, type Grant, type KeyOperation, type Policy, type ReadResult } from './control';
 import { Badge, Card, Empty, Heading, Icon, Note, Repo, Roles, Scope } from './ui';
+import { LocalCredentials } from './credentials';
 
 export type TransientRead = { id: string; value: ReadResult };
 
@@ -134,24 +135,30 @@ function AppKeyManagement() {
   </Card>;
 }
 
-export function Vault({app, policy}: {app?: AppConfig; policy?: Policy}) {
+export function Vault({active, app, policy}: {active: boolean; app?: AppConfig; policy?: Policy}) {
   return <>
-    <Heading kicker="Credential boundary" title="Vault" action={policy && <Badge tone={app ? 'green' : 'amber'}>{app ? 'GitHub App configured' : 'Offline adapter'}</Badge>}>
-      Manage local credentials and inspect the current workspace’s broker connection.
+    <Heading kicker="Credential boundary" title="Vault">
+      Manage credentials stored on this Mac.
     </Heading>
-    <AppKeyManagement/>
-    {policy ? <>
-      <Card title="Workspace GitHub connection" aside={<span className="small">Read only</span>}>
-        <div className="scope-grid">
-          <Scope label="Adapter" title={app ? 'GitHub App' : 'Offline fixture'}>{app ? `App ID ${app.AppID}` : 'Uses data provided by the broker'}</Scope>
-          <Scope label="Installation" title={app ? String(app.InstallationID) : '—'}>{app && `Repository ID ${app.RepositoryID}`}</Scope>
-          <Scope label="Repository scope" title={scopeText(policy.Resource)}>Configured broker boundary</Scope>
-        </div>
-      </Card>
-      <Card title="Action schemas">
-        <div className="role-list">{(policy.Actions ?? []).map(action => <div className="role" key={action.Name}><strong><code>{action.Name}</code></strong><span className="small">{action.Version} · {(action.Fields ?? []).join(', ')}</span></div>)}</div>
-      </Card>
-    </> : <Note>Connect a workspace to inspect its GitHub connection and action schemas.</Note>}
+    <LocalCredentials active={active}/>
+    <details className="card vault-details">
+      <summary><span>GitHub App</span>{policy && <Badge tone={app ? 'green' : 'amber'}>{app ? 'Configured' : 'Offline adapter'}</Badge>}</summary>
+      <div className="vault-details-body">
+        <AppKeyManagement/>
+        {policy ? <>
+          <Card title="Workspace GitHub connection" aside={<span className="small">Read only</span>}>
+            <div className="scope-grid">
+              <Scope label="Adapter" title={app ? 'GitHub App' : 'Offline fixture'}>{app ? `App ID ${app.AppID}` : 'Uses data provided by the broker'}</Scope>
+              <Scope label="Installation" title={app ? String(app.InstallationID) : '—'}>{app && `Repository ID ${app.RepositoryID}`}</Scope>
+              <Scope label="Repository scope" title={scopeText(policy.Resource)}>Configured broker boundary</Scope>
+            </div>
+          </Card>
+          <Card title="Action schemas">
+            <div className="role-list">{(policy.Actions ?? []).map(action => <div className="role" key={action.Name}><strong><code>{action.Name}</code></strong><span className="small">{action.Version} · {(action.Fields ?? []).join(', ')}</span></div>)}</div>
+          </Card>
+        </> : <Note>Connect a workspace to inspect its GitHub connection and action schemas.</Note>}
+      </div>
+    </details>
   </>;
 }
 
