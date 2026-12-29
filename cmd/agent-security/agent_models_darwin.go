@@ -8,7 +8,7 @@ package main
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <unistd.h>
 
-static CFUserNotificationRef create_model_approval(const UInt8 *message, CFIndex length) {
+static CFUserNotificationRef create_agent_approval(const UInt8 *message, CFIndex length, bool api) {
 	uid_t consoleUID = 0;
 	CFStringRef consoleUser = SCDynamicStoreCopyConsoleUser(NULL, &consoleUID, NULL);
 	if (consoleUser == NULL) {
@@ -31,7 +31,8 @@ static CFUserNotificationRef create_model_approval(const UInt8 *message, CFIndex
 		kCFUserNotificationAlternateButtonTitleKey,
 	};
 	const void *values[] = {
-		CFSTR("Purrmit model-list access"), content, CFSTR("Cancel"), CFSTR("Allow"),
+		api ? CFSTR("Purrmit API read access") : CFSTR("Purrmit model-list access"),
+		content, CFSTR("Cancel"), CFSTR("Allow"),
 	};
 	CFDictionaryRef info = CFDictionaryCreate(kCFAllocatorDefault, keys, values,
 	    4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -64,12 +65,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func requestModelApproval(ctx context.Context, grant modelGrant) bool {
+func requestAgentApproval(ctx context.Context, grant agentGrant) bool {
 	if ctx.Err() != nil {
 		return false
 	}
 	message := grant.approvalMessage()
-	alert := C.create_model_approval((*C.UInt8)(unsafe.Pointer(unsafe.StringData(message))), C.CFIndex(len(message)))
+	_, isAPI := grant.apiProfile()
+	alert := C.create_agent_approval((*C.UInt8)(unsafe.Pointer(unsafe.StringData(message))), C.CFIndex(len(message)), C.bool(isAPI))
 	if alert == 0 {
 		return false
 	}
@@ -91,34 +93,50 @@ func requestModelApproval(ctx context.Context, grant modelGrant) bool {
 	return ctx.Err() == nil && response == C.kCFUserNotificationAlternateResponse
 }
 
-func serveLocalModels(ctx context.Context, grant modelGrant, out io.Writer) error {
+func serveLocalAgent(ctx context.Context, grant agentGrant, out io.Writer) error {
 	output, ok := out.(*os.File)
 	if !ok {
-		return errors.New("agent models requires stdio streams")
+		return errors.New("agent requires stdio streams")
 	}
 	in, finishIn, err := interruptibleModelFile(os.Stdin, true)
 	if err != nil {
-		return errors.New("agent models requires interruptible stdin")
+		return errors.New("agent requires interruptible stdin")
 	}
 	defer finishIn()
 	stdout, finishOut, err := interruptibleModelFile(output, false)
 	if err != nil {
-		return errors.New("agent models requires interruptible stdout")
+		return errors.New("agent requires interruptible stdout")
 	}
 	defer finishOut()
 	stderr := int(os.Stderr.Fd())
 	restoreStderr, err := nonblockingModelFD(stderr)
 	if err != nil {
-		return errors.New("agent models requires writable stderr for audit")
+		return errors.New("agent requires writable stderr for audit")
 	}
 	defer restoreStderr()
-	return serveModelSession(ctx, grant, in, stdout, modelAuditFD(stderr), requestModelApproval, func(name string) (modelLister, error) {
-		reader, err := (vault.Store{}).OpenModelReader(name)
+	return serveAgentSession(ctx, grant, in, stdout, modelAuditFD(stderr), requestAgentApproval, openApprovedReader)
+}
+
+func openApprovedReader(grant agentGrant) (actionReader, error) {
+	store := vault.Store{}
+	if profile, ok := grant.apiProfile(); ok {
+		reader, err := store.OpenAPIReader(grant.name, profile.Method, profile.Endpoint, profile.Field)
 		if err != nil {
 			return nil, err
 		}
 		return reader, nil
-	})
+	}
+	reader, err := store.OpenModelReader(grant.name)
+	if err != nil {
+		return nil, err
+	}
+	return modelActionReader{reader}, nil
+}
+
+type modelActionReader struct{ *vault.ModelReader }
+
+func (r modelActionReader) Read(ctx context.Context) ([]string, error) {
+	return r.ListModels(ctx)
 }
 
 // The inherited stdio files may use blocking syscalls even when they are

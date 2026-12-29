@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 
@@ -9,18 +10,20 @@ import (
 )
 
 const vaultUsage = `       purrmit vault add NAME --stdin
+       purrmit vault add-api NAME METHOD URL --stdin
        purrmit vault list
        purrmit vault remove NAME --confirm`
 
 type vaultStore interface {
 	Add(string, []byte) error
+	AddAPI(string, string, string, []byte) error
 	List() ([]string, error)
 	Remove(string) error
 }
 
 func runVault(args []string, input *os.File, out io.Writer, store vaultStore) error {
 	if len(args) == 0 {
-		return errors.New("expected vault add, vault list or vault remove")
+		return errors.New("expected vault add, vault add-api, vault list or vault remove")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -33,7 +36,17 @@ func runVault(args []string, input *os.File, out io.Writer, store vaultStore) er
 		if len(args) != 3 || !vault.ValidName(args[1]) || args[2] != "--stdin" {
 			return errors.New("expected vault add NAME --stdin with a valid vault name")
 		}
-		return addVaultSecret(args[1], input, store)
+		return addVaultSecret(input, 1, vault.MaxBytes, "vault secret must contain between 1 and 4096 bytes", func(secret []byte) error {
+			return store.Add(args[1], secret)
+		})
+	case "add-api":
+		if len(args) != 5 || !vault.ValidName(args[1]) || !vault.ValidEndpoint(args[2], args[3]) || args[4] != "--stdin" {
+			return errors.New("expected vault add-api NAME METHOD URL --stdin with a valid vault name and HTTPS endpoint")
+		}
+		message := fmt.Sprintf("vault add-api requires a bearer token of %d to %d bytes using letters, digits, ._~+/- and optional trailing = characters", vault.MinAPITokenBytes, vault.MaxAPITokenBytes)
+		return addVaultSecret(input, vault.MinAPITokenBytes, vault.MaxAPITokenBytes, message, func(secret []byte) error {
+			return store.AddAPI(args[1], args[2], args[3], secret)
+		})
 	case "list":
 		if len(args) != 1 {
 			return errors.New("expected vault list")
@@ -62,20 +75,20 @@ func runVault(args []string, input *os.File, out io.Writer, store vaultStore) er
 		}
 		return nil
 	default:
-		return errors.New("expected vault add, vault list or vault remove")
+		return errors.New("expected vault add, vault add-api, vault list or vault remove")
 	}
 }
 
-func addVaultSecret(name string, input *os.File, store vaultStore) error {
+func addVaultSecret(input *os.File, minBytes, maxBytes int, invalidMessage string, add func([]byte) error) error {
 	info, err := input.Stat()
 	if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
-		return errors.New("vault add requires stdin from a pipe")
+		return errors.New("adding a vault entry requires stdin from a pipe")
 	}
 
 	// Reserve space for a final CRLF and one byte to detect excess input.
 	var buffer [vault.MaxBytes + 3]byte
 	defer clear(buffer[:])
-	n, err := io.ReadFull(input, buffer[:])
+	n, err := io.ReadFull(input, buffer[:maxBytes+3])
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return errors.New("could not read vault secret from stdin")
 	}
@@ -86,10 +99,13 @@ func addVaultSecret(name string, input *os.File, store vaultStore) error {
 			secret = secret[:len(secret)-1]
 		}
 	}
-	if len(secret) == 0 || len(secret) > vault.MaxBytes {
-		return errors.New("vault secret must contain between 1 and 4096 bytes")
+	if len(secret) < minBytes || len(secret) > maxBytes {
+		return errors.New(invalidMessage)
 	}
-	if err := store.Add(name, secret); err != nil {
+	if err := add(secret); err != nil {
+		if errors.Is(err, vault.ErrInvalidSecret) {
+			return errors.New(invalidMessage)
+		}
 		return vaultError(err, "could not add vault entry")
 	}
 	return nil

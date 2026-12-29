@@ -127,3 +127,74 @@ func TestServeModelsStopsOnReplayOrDenial(t *testing.T) {
 		})
 	}
 }
+
+func TestServeAPIReadDiscoveryAndProjection(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		selectsField bool
+		data         []string
+		want         string
+	}{
+		{"status only", false, []string{"200"}, `["200"]`},
+		{"selected field", true, []string{"200", "ready"}, `["200","ready"]`},
+		{"non-success status", true, []string{"503"}, `["503"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := handshake + rpc("2", "tools/list", `{}`) + invoke("3", apiReadTool, `{}`)
+			var out bytes.Buffer
+			calls := 0
+			err := ServeAPIRead(context.Background(), strings.NewReader(input), &out, tc.selectsField, func() Result {
+				calls++
+				return Result{Decision: "allowed", Data: tc.data}
+			})
+			frames := replies(t, &out)
+			if err != nil || calls != 1 || len(frames) != 3 {
+				t.Fatalf("ServeAPIRead error = %v, calls = %d, output = %s", err, calls, &out)
+			}
+			var list struct{ Tools []tool }
+			if err := json.Unmarshal(frames[1].Result, &list); err != nil || len(list.Tools) != 1 ||
+				list.Tools[0].Name != apiReadTool || !reflect.DeepEqual(list.Tools[0].InputSchema, objectSchema(nil)) ||
+				!strings.Contains(list.Tools[0].Description, "HTTP status code") ||
+				strings.Contains(list.Tools[0].Description, "selected JSON scalar") != tc.selectsField {
+				t.Fatalf("unexpected tool discovery: %s", frames[1].Result)
+			}
+			var reply toolResponse
+			if err := json.Unmarshal(frames[2].Result, &reply); err != nil ||
+				string(reply.StructuredContent) != `{"decision":"allowed","data":`+tc.want+`}` {
+				t.Fatalf("unexpected API projection: %s", frames[2].Result)
+			}
+		})
+	}
+}
+
+func TestServeAPIReadRejectsOverridesAndUnexpectedResults(t *testing.T) {
+	for _, input := range []string{
+		invoke("2", modelsListTool, `{}`),
+		invoke("2", apiReadTool, `{"method":"DO_NOT_REFLECT"}`),
+		invoke("2", apiReadTool, `{"url":"DO_NOT_REFLECT"}`),
+		invoke("2", apiReadTool, `{"field":"DO_NOT_REFLECT"}`),
+		invoke("2", apiReadTool, `{"credential":"DO_NOT_REFLECT"}`),
+	} {
+		var out bytes.Buffer
+		err := ServeAPIRead(context.Background(), strings.NewReader(handshake+input+invoke("3", apiReadTool, `{}`)), &out, true, func() Result {
+			t.Fatal("invalid or subsequent request reached the handler")
+			return Result{}
+		})
+		frames := replies(t, &out)
+		if !errors.Is(err, ErrProtocol) || len(frames) != 2 || frames[1].Error == nil ||
+			frames[1].Error.Code != invalidParams.Code || strings.Contains(out.String(), "DO_NOT_REFLECT") {
+			t.Fatalf("unexpected reply to invalid request: %v, %s", err, &out)
+		}
+	}
+	for _, data := range [][]string{{"DO_NOT_REFLECT"}, {"200"}, {"503", "DO_NOT_REFLECT"}} {
+		var out bytes.Buffer
+		err := ServeAPIRead(context.Background(), strings.NewReader(handshake+invoke("2", apiReadTool, `{}`)), &out, true, func() Result {
+			return Result{Decision: "allowed", Data: data}
+		})
+		frames := replies(t, &out)
+		if !errors.Is(err, ErrProtocol) || len(frames) != 2 || frames[1].Error == nil ||
+			frames[1].Error.Code != internalError.Code || strings.Contains(out.String(), "DO_NOT_REFLECT") {
+			t.Fatalf("unexpected reply to invalid result: %v, %s", err, &out)
+		}
+	}
+}

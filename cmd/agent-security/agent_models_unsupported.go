@@ -8,6 +8,6 @@ import (
 	"io"
 )
 
-func serveLocalModels(context.Context, modelGrant, io.Writer) error {
+func serveLocalAgent(context.Context, agentGrant, io.Writer) error {
 	return errors.New("agent models requires native macOS approval and a cgo-enabled build")
 }

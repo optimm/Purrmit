@@ -85,6 +85,95 @@ func TestBindCodexLauncher(t *testing.T) {
 	}
 }
 
+func TestAPIProfileSession(t *testing.T) {
+	const endpoint = "https://api.example.com/v1/status"
+	const field = "service_state"
+	const result = "fixture-service-ready"
+	profile := agentprofile.Profile{
+		Name: "api-pilot", Agent: agentprofile.AgentCodex, Credential: "api-key", Action: agentprofile.ActionAPIRead,
+		Method: "GET", Endpoint: endpoint, Field: field, Cap: 1, Minutes: 5,
+	}
+	for _, tc := range []struct {
+		name, reason         string
+		wantOpens, wantReads int
+		wantResult           bool
+	}{
+		{name: "approved", reason: "cap_exhausted", wantOpens: 1, wantReads: 1, wantResult: true},
+		{name: "cancelled", reason: "approval_denied"},
+		{name: "endpoint changed during approval", reason: "profile_changed"},
+		{name: "field changed during request", reason: "profile_changed", wantOpens: 1, wantReads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := profile
+			load := func(string) (agentprofile.Profile, error) { return current, nil }
+			verify := func() bool { return true }
+			for _, args := range [][]string{
+				{"api-pilot", "--method", "HEAD"}, {"api-pilot", "--url", endpoint}, {"api-pilot", "--field", field},
+			} {
+				if _, err := loadProfileGrant(args, load, verify); err == nil {
+					t.Fatal("accepted profile mode override")
+				}
+			}
+			if _, err := parseModelGrant([]string{"api", "api-key", "--cap", "1", "--duration", "5m"}); err == nil {
+				t.Fatal("accepted manual API mode")
+			}
+			grant, err := loadProfileGrant([]string{profile.Name}, load, verify)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var approvals, opens, reads, closes int
+			handshake := strings.Replace(modelHandshake, `"name":"fixture"`, `"name":"codex"`, 1)
+			calls := strings.ReplaceAll(modelCall(2)+modelCall(3), agentprofile.ActionModelsList, agentprofile.ActionAPIRead)
+			in := io.NopCloser(strings.NewReader(handshake + calls))
+			out := &modelOutput{}
+			var audit bytes.Buffer
+			err = serveAgentSession(context.Background(), grant, in, out, &audit, func(_ context.Context, got agentGrant) bool {
+				approvals++
+				prompt := got.approvalMessage()
+				for _, phrase := range []string{profile.Name, "OpenAI Codex CLI (direct parent)", profile.Credential,
+					"up to 1 time(s) within 5m0s", "GET " + endpoint, "HTTP status code", field, "send this key to the server"} {
+					if !strings.Contains(prompt, phrase) {
+						t.Errorf("approval prompt omitted %q", phrase)
+					}
+				}
+				if tc.name == "endpoint changed during approval" {
+					current.Endpoint = "https://api.example.com/v2/status"
+				}
+				return tc.name != "cancelled"
+			}, func(got agentGrant) (actionReader, error) {
+				opens++
+				if got != grant || approvals != 1 {
+					t.Errorf("credential opened without the approved profile")
+				}
+				return actionReaderFixture{
+					list: func(context.Context) ([]string, error) {
+						reads++
+						if tc.name == "field changed during request" {
+							current.Field = "other_field"
+						}
+						return []string{"200", result}, nil
+					},
+					close: func() { closes++ },
+				}, nil
+			})
+			if err != nil || approvals != 1 || opens != tc.wantOpens || reads != tc.wantReads || closes != opens {
+				t.Fatalf("session err=%v, approvals=%d, opens=%d, reads=%d, closes=%d", err, approvals, opens, reads, closes)
+			}
+			if !strings.Contains(out.String(), tc.reason) || !strings.Contains(audit.String(), "action=api.read decision=denied reason="+tc.reason) {
+				t.Fatalf("expected denial %s, got output %s and audit %s", tc.reason, out, &audit)
+			}
+			if strings.Contains(out.String(), result) != tc.wantResult {
+				t.Errorf("unexpected result data in %s", out)
+			}
+			for _, private := range []string{profile.Credential, endpoint, field, result} {
+				if strings.Contains(audit.String(), private) {
+					t.Fatal("audit exposed scope or upstream data")
+				}
+			}
+		})
+	}
+}
+
 func TestProfileSessionRevalidatesLauncherAndScope(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -131,17 +220,17 @@ func TestProfileSessionRevalidatesLauncherAndScope(t *testing.T) {
 			var audit bytes.Buffer
 			handshake := strings.Replace(modelHandshake, `"name":"fixture"`, `"name":"codex"`, 1)
 			input := io.NopCloser(strings.NewReader(handshake + modelCall(2) + modelCall(3) + modelCall(4)))
-			err = serveModelSession(context.Background(), grant, input, out, &audit, func(context.Context, modelGrant) bool {
+			err = serveAgentSession(context.Background(), grant, input, out, &audit, func(context.Context, agentGrant) bool {
 				approvals++
 				stage = "after approval"
 				return !tc.denyApproval
-			}, func(name string) (modelLister, error) {
+			}, func(got agentGrant) (actionReader, error) {
 				opens++
 				stage = "after open"
-				if name != profile.Credential {
-					t.Errorf("opened unapproved credential %q", name)
+				if got.name != profile.Credential {
+					t.Errorf("opened unapproved credential %q", got.name)
 				}
-				return modelListerFixture{
+				return actionReaderFixture{
 					list: func(context.Context) ([]string, error) {
 						dispatches++
 						stage = "after dispatch"

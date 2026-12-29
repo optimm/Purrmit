@@ -32,8 +32,11 @@ export type Grant = { Receipt: Receipt; HumanOnly: boolean; Run?: RunStatus | nu
 export type AccessProfile = { Name: string; HumanOnly: boolean; Checks: boolean; Minutes: number; Cap: number; Credential: string };
 export const localNamePattern = /^[a-z][a-z0-9_-]{0,62}$/;
 export type AgentProfile = {
-  Name: string; Agent: 'codex'; Credential: string; Action: 'openai.models.list'; Cap: number; Minutes: number;
-};
+  Name: string; Agent: 'codex'; Credential: string; Cap: number; Minutes: number;
+} & (
+  | { Action: 'openai.models.list' }
+  | { Action: 'api.read'; Method: 'GET' | 'HEAD'; Endpoint: string; Field?: string }
+);
 export type Overview = {
   Policy: Policy; Pending: List<Preview>; Grants: List<Grant>; RuntimeEnabled: boolean; More: boolean;
   Profiles?: List<AccessProfile>; Credential: string;

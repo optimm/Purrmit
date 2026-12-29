@@ -14,6 +14,8 @@ import (
 
 type fakeVaultStore struct {
 	added   string
+	method  string
+	url     string
 	saved   []byte
 	buffer  []byte
 	removed string
@@ -24,6 +26,11 @@ type fakeVaultStore struct {
 func (s *fakeVaultStore) Add(name string, secret []byte) error {
 	s.added, s.saved, s.buffer = name, bytes.Clone(secret), secret[:cap(secret)]
 	return s.err
+}
+
+func (s *fakeVaultStore) AddAPI(name, method, url string, secret []byte) error {
+	s.method, s.url = method, url
+	return s.Add(name, secret)
 }
 
 func (s *fakeVaultStore) List() ([]string, error) { return s.names, s.err }
@@ -130,6 +137,50 @@ func TestVaultCommandsAndRedaction(t *testing.T) {
 	}
 }
 
+func TestVaultAddAPIRegistration(t *testing.T) {
+	const endpoint = "https://api.example.com/v1/status"
+	const token = "fixture-token.123_~+/="
+	args := []string{"add-api", "api-key", "GET", endpoint, "--stdin"}
+	input := vaultInputPipe(t, token+"\r\n")
+	store := &fakeVaultStore{}
+	var output bytes.Buffer
+	if err := runVault(args, input, &output, store); err != nil || store.added != "api-key" ||
+		store.method != "GET" || store.url != endpoint || string(store.saved) != token || output.Len() != 0 {
+		t.Fatalf("unexpected API vault registration: %v", err)
+	}
+	if !bytes.Equal(store.buffer, make([]byte, len(store.buffer))) {
+		t.Fatal("registration left contents in the input buffer")
+	}
+	input, err := os.CreateTemp(t.TempDir(), "api-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { input.Close() })
+	store = &fakeVaultStore{}
+	if err := runVault(args, input, &output, store); err == nil || !strings.Contains(err.Error(), "pipe") || store.added != "" {
+		t.Fatalf("API vault registration accepted regular file stdin: %v", err)
+	}
+	for _, malformed := range [][]string{
+		{"add-api", "api-key", "POST", endpoint, "--stdin"},
+		{"add-api", "api-key", "GET", endpoint + "?token=" + token, "--stdin"},
+		{"add-api", "api-key", "GET", endpoint, token},
+		{"add-api", "api-key", "GET", endpoint, "--stdin", token},
+	} {
+		if err := runVault(malformed, nil, &output, store); err == nil || store.added != "" ||
+			strings.Contains(err.Error(), token) || strings.Contains(err.Error(), endpoint) || output.Len() != 0 {
+			t.Fatal("invalid API registration accepted or disclosed arguments")
+		}
+	}
+	store.err = fmt.Errorf("%s: %w", token, vault.ErrInvalidSecret)
+	if err := runVault(args, vaultInputPipe(t, token), &output, store); err == nil || !strings.Contains(err.Error(), "8 to 2048 bytes") ||
+		strings.Contains(err.Error(), token) || strings.Contains(err.Error(), endpoint) || output.Len() != 0 {
+		t.Fatal("invalid API bearer token error exposed input or omitted guidance")
+	}
+	if !bytes.Equal(store.buffer, make([]byte, len(store.buffer))) {
+		t.Fatal("failed registration left contents in the input buffer")
+	}
+}
+
 func TestVaultRejectsRegularFileStdin(t *testing.T) {
 	input, err := os.CreateTemp(t.TempDir(), "input")
 	if err != nil {
@@ -144,7 +195,8 @@ func TestVaultRejectsRegularFileStdin(t *testing.T) {
 
 func TestVaultHelpAndStateFlag(t *testing.T) {
 	var output bytes.Buffer
-	if err := run([]string{"vault", "--help"}, &output); err != nil || !strings.Contains(output.String(), "purrmit vault add NAME --stdin") {
+	if err := run([]string{"vault", "--help"}, &output); err != nil || !strings.Contains(output.String(), "purrmit vault add NAME --stdin") ||
+		!strings.Contains(output.String(), "purrmit vault add-api NAME METHOD URL --stdin") {
 		t.Fatal("vault help was unavailable")
 	}
 	output.Reset()

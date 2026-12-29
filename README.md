@@ -4,7 +4,7 @@
   <img src="docs/assets/purrmit.png" width="420" alt="Purrmit mascot">
 </p>
 
-Purrmit reviews and limits an agent's access to a GitHub pull request. The demo and Docker probe use fake GitHub data and run offline without credentials. A separate, opt-in macOS pilot mode can read one configured GitHub repository through a dedicated GitHub App. It requires the setup and isolation review below. A second macOS pilot lets an approved local MCP client list OpenAI model IDs.
+Purrmit reviews and limits an agent's access to a GitHub pull request. The demo and Docker probe use fake GitHub data and run offline without credentials. A separate, opt-in macOS pilot mode can read one configured GitHub repository through a dedicated GitHub App. It requires the setup and isolation review below. Another macOS pilot supports approved MCP sessions for OpenAI model listing and fixed custom HTTPS API reads.
 
 ## Run the demo
 
@@ -187,7 +187,7 @@ The CLI sends the key only to OpenAI on the fixed `GET https://api.openai.com/v1
 
 ### Reuse OpenAI model-listing limits in Codex CLI
 
-In the desktop app, open **Profiles** and choose **New agent profile**. Agent profiles work without a connected workspace broker. Enter a unique profile name using the same naming rules as the Vault. Select the public name of an OpenAI API key added with the trusted Purrmit CLI. Keys created through desktop Vault use the desktop’s Keychain creator access controls. Set a cap of 1 to 10 upstream attempts and a lifetime of 1 to 15 minutes. Saving records these settings under `~/.purrmit/profiles` and grants no access.
+In the desktop app, open **Profiles**, choose **New agent profile**, and choose **List OpenAI models**. Agent profiles work without a connected workspace broker. Enter a unique profile name using the same naming rules as the Vault. Select the public name of an OpenAI API key added with the trusted Purrmit CLI. Keys created through desktop Vault use the desktop’s Keychain creator access controls. Set a cap of 1 to 10 upstream attempts and a lifetime of 1 to 15 minutes. Saving records these settings under `~/.purrmit/profiles` and grants no access.
 
 Add this MCP server to `~/.codex/config.toml`, replacing the executable path with the absolute path to the same Purrmit CLI that added the credential. Use the saved profile name as the sole argument after `agent profile`.
 
@@ -200,6 +200,35 @@ args = ["agent", "profile", "codex-models"]
 Purrmit verifies that a signed Codex CLI process is its direct parent. Configure it to launch the executable directly, without a shell or wrapper. This verifies the launcher’s identity. Individual agents or conversations share that launcher identity. The profile fixes the credential, action, cap, and lifetime. The command accepts no overrides, and the first tool call in each MCP session requires native approval.
 
 Purrmit rechecks the launcher and saved profile before dispatch. Removing a profile through the desktop’s native confirmation stops subsequent checks from authorizing a dispatch. Requests already in flight can still complete. The profile applies only to `purrmit agent profile NAME`. The manual `purrmit agent models` command has its own approval flow.
+
+### Read a custom HTTPS API in Codex CLI
+
+Choose a public HTTPS endpoint you trust to receive a dedicated bearer token. Use the [trusted Purrmit CLI](#store-a-local-secret-from-the-cli) to enroll the token in the macOS Keychain. Substitute your own endpoint for the example and pipe the bearer token from a protected source outside the checkout.
+
+```sh
+cat /path/to/existing/private-token-file |
+  ./bin/purrmit vault add-api service-status GET https://api.example.com/v1/status --stdin
+```
+
+`add-api` accepts 8 to 2048 bearer-safe ASCII bytes through a pipe. The credential is bound to the exact method and URL and Purrmit checks that binding at use. Use a dedicated name in the same namespace as `vault list`. Treat the name, URL, method, and selected field as public configuration.
+
+In **Profiles**, choose **New agent profile**, enter `codex-service-status`, and choose **Read a custom HTTPS API**. Select the enrolled name and enter its exact method and endpoint. Set the attempt cap and lifetime. For GET, you can optionally select one top-level JSON field such as `state` using 1 to 64 letters, digits, or underscores, beginning with a letter or underscore. The form has no token input. A profile stores the selected public credential name and request settings.
+
+The method must be GET or HEAD. The canonical URL must be at most 200 characters and contain a lowercase public DNS hostname and an explicit path, which can be just `/`. Use letters, digits, hyphens, dots, underscores, and tildes in path segments. Omit query strings, fragments, ports, user info, IP literals, encoded characters, and traversal segments.
+
+Add the following to `~/.codex/config.toml` with the absolute path to the trusted Purrmit CLI.
+
+```toml
+[mcp_servers.service_status]
+command = "/absolute/path/to/bin/purrmit"
+args = ["agent", "profile", "codex-service-status"]
+```
+
+The signed Codex CLI must launch Purrmit directly. Its MCP server exposes `api.read` with empty arguments (`{}`). The first tool call requires explicit native approval. The profile fixes the request and caps total upstream attempts, including failures. Profile removal prevents later dispatches once the launcher and profile checks run. Requests already in flight can still complete.
+
+The result's `data` contains the HTTP status as a string. A successful GET with a field adds the field as a second string if it is an allowed scalar, such as a boolean, a number, or a short identifier. Invalid projections fail closed. HEAD and GET without a field return status only. The client has no controls for the URL, method, headers, or request body, and receives no arbitrary upstream response body or headers.
+
+Purrmit restricts connections to public addresses and disallows redirects. The endpoint receives the bearer token and controls its response, including the selected field. Only enroll a token and field suitable for that endpoint and client. GET and HEAD can have side effects if the server implements them that way. The signed launcher check establishes the identity of the Codex CLI process on a trusted host. The MCP connection does not isolate individual Codex agents or sandbox a local client. This flow has offline coverage. Live endpoints and Keychain access remain unverified.
 
 ## Run the Docker isolation and MCP probe
 

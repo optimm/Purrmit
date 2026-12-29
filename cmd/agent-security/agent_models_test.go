@@ -21,16 +21,16 @@ func modelCall(id int) string {
 	return fmt.Sprintf("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"tools/call\",\"params\":{\"name\":\"openai.models.list\"}}\n", id)
 }
 
-type modelListerFixture struct {
+type actionReaderFixture struct {
 	list  func(context.Context) ([]string, error)
 	close func()
 }
 
-func (fixture modelListerFixture) ListModels(ctx context.Context) ([]string, error) {
+func (fixture actionReaderFixture) Read(ctx context.Context) ([]string, error) {
 	return fixture.list(ctx)
 }
 
-func (fixture modelListerFixture) Close() { fixture.close() }
+func (fixture actionReaderFixture) Close() { fixture.close() }
 
 type modelOutput struct{ bytes.Buffer }
 
@@ -93,24 +93,24 @@ func TestModelSessionDecisions(t *testing.T) {
 			var approvals, opens, dispatches, closes int
 			var audit bytes.Buffer
 			out := &modelOutput{}
-			grant := modelGrant{name: "dedicated", cap: 1, duration: 5 * time.Second}
+			grant := agentGrant{name: "dedicated", cap: 1, duration: 5 * time.Second}
 			input := io.NopCloser(strings.NewReader(modelHandshake + tc.calls))
-			err := serveModelSession(context.Background(), grant, input, out, &audit,
-				func(_ context.Context, got modelGrant) bool {
+			err := serveAgentSession(context.Background(), grant, input, out, &audit,
+				func(_ context.Context, got agentGrant) bool {
 					approvals++
 					if got != grant {
 						t.Errorf("prompt received %+v, want %+v", got, grant)
 					}
 					return tc.approved
-				}, func(name string) (modelLister, error) {
+				}, func(got agentGrant) (actionReader, error) {
 					opens++
-					if name != grant.name || approvals != 1 || !tc.approved {
-						t.Errorf("unexpected open of %q after %d approvals", name, approvals)
+					if got != grant || approvals != 1 || !tc.approved {
+						t.Errorf("unexpected open of %q after %d approvals", got.name, approvals)
 					}
 					if tc.openErr != nil {
 						return nil, tc.openErr
 					}
-					return modelListerFixture{
+					return actionReaderFixture{
 						list: func(context.Context) ([]string, error) {
 							dispatches++
 							return []string{"fixture-model"}, tc.upstreamErr
@@ -161,9 +161,9 @@ func TestModelSessionExpiryAndInterrupt(t *testing.T) {
 				duration = 5 * time.Second
 			}
 			go func() {
-				done <- serveModelSession(ctx, modelGrant{name: "key", cap: 2, duration: duration}, input, output, &audit,
-					func(context.Context, modelGrant) bool { return true }, func(string) (modelLister, error) {
-						return modelListerFixture{
+				done <- serveAgentSession(ctx, agentGrant{name: "key", cap: 2, duration: duration}, input, output, &audit,
+					func(context.Context, agentGrant) bool { return true }, func(agentGrant) (actionReader, error) {
+						return actionReaderFixture{
 							list: func(callCtx context.Context) ([]string, error) {
 								close(started)
 								if tc.blockFlight {
@@ -239,12 +239,12 @@ func TestModelSessionExpiryIncludesOpeningVault(t *testing.T) {
 	done := make(chan error, 1)
 	var audit bytes.Buffer
 	go func() {
-		done <- serveModelSession(context.Background(), modelGrant{name: "key", cap: 1, duration: 200 * time.Millisecond},
+		done <- serveAgentSession(context.Background(), agentGrant{name: "key", cap: 1, duration: 200 * time.Millisecond},
 			io.NopCloser(strings.NewReader(modelHandshake+modelCall(2))), &modelOutput{}, &audit,
-			func(context.Context, modelGrant) bool { return true }, func(string) (modelLister, error) {
+			func(context.Context, agentGrant) bool { return true }, func(agentGrant) (actionReader, error) {
 				close(opening)
 				<-release
-				return modelListerFixture{
+				return actionReaderFixture{
 					list: func(context.Context) ([]string, error) {
 						dispatched <- struct{}{}
 						return nil, nil

@@ -3,6 +3,7 @@
 package agentprofile
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -89,6 +90,41 @@ func TestProfileLifecycle(t *testing.T) {
 	}
 }
 
+func TestLegacyProfileBytesAndAPIRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	const legacy = `{"Name":"legacy","Agent":"codex","Credential":"key_1","Action":"openai.models.list","Cap":10,"Minutes":15,"Generation":"00000000000000000000000000000000"}`
+	record := storedProfile{Profile: testProfile("legacy"), Generation: strings.Repeat("0", 32)}
+	if canonical, err := json.Marshal(record); err != nil || string(canonical) != legacy {
+		t.Fatalf("legacy canonical bytes changed: %s, %v", canonical, err)
+	}
+	api := Profile{Name: "api", Agent: AgentCodex, Credential: "key_1", Action: ActionAPIRead, Cap: 2, Minutes: 5,
+		Method: "GET", Endpoint: "https://api.example.com/v1/status", Field: "service_state"}
+	if err := Create(api); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, ".purrmit", "profiles")
+	if err := os.WriteFile(filepath.Join(dir, "legacy.json"), []byte(legacy+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []Profile{record.Profile, api} {
+		if got, err := Load(want.Name); err != nil || profileFields(got) != want {
+			t.Fatalf("Load(%q) = %+v, %v", want.Name, got, err)
+		}
+	}
+	apiPath := filepath.Join(dir, "api.json")
+	data, err := os.ReadFile(apiPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(apiPath, []byte(strings.Replace(string(data), `"Method":`, `"method":`, 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(api.Name); err != ErrUnavailable {
+		t.Fatalf("accepted noncanonical API schema: %v", err)
+	}
+}
+
 func TestProfileRejectsInvalidInput(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	for _, alter := range []func(*Profile){
@@ -112,6 +148,32 @@ func TestProfileRejectsInvalidInput(t *testing.T) {
 	}
 	if err := Delete("../escape"); err != ErrInvalid {
 		t.Errorf("invalid delete = %v", err)
+	}
+}
+
+func TestValidateAPIProfileScope(t *testing.T) {
+	const endpoint = "https://api.example.com/v1/status"
+	for _, tc := range []struct {
+		action, method, endpoint, field string
+		valid                           bool
+	}{
+		{ActionAPIRead, "GET", endpoint, "service_state", true},
+		{ActionAPIRead, "GET", endpoint, "", true},
+		{ActionAPIRead, "HEAD", endpoint, "", true},
+		{ActionAPIRead, "HEAD", endpoint, "service_state", false},
+		{ActionAPIRead, "GET", endpoint, "nested.value", false},
+		{ActionAPIRead, "GET", endpoint + "?change=true", "", false},
+		{ActionAPIRead, "POST", endpoint, "", false},
+		{ActionAPIRead, "GET", "", "", false},
+		{ActionModelsList, "GET", "", "", false},
+		{ActionModelsList, "", endpoint, "", false},
+		{ActionModelsList, "", "", "service_state", false},
+	} {
+		p := testProfile("example")
+		p.Action, p.Method, p.Endpoint, p.Field = tc.action, tc.method, tc.endpoint, tc.field
+		if err := Validate(p); (err == nil) != tc.valid {
+			t.Errorf("Validate(%+v) = %v, valid=%t", p, err, tc.valid)
+		}
 	}
 }
 

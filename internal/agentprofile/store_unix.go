@@ -21,7 +21,7 @@ import (
 
 const (
 	maxProfiles = 64
-	maxBytes    = 512
+	maxBytes    = 1024
 	fileSuffix  = ".json"
 	pendingFile = ".pending"
 )

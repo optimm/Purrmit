@@ -22,6 +22,13 @@ var (
 
 var namePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
 
+type entryKind uint8
+
+const (
+	secretEntry entryKind = iota
+	apiEntry
+)
+
 // ValidName reports whether name can be used as a vault account.
 func ValidName(name string) bool {
 	return len(name) <= maxNameBytes && namePattern.MatchString(name)
@@ -38,7 +45,7 @@ func (Store) Add(name string, secret []byte) error {
 	if len(secret) == 0 || len(secret) > MaxBytes {
 		return ErrInvalidSecret
 	}
-	return addKeychain(name, secret)
+	return addKeychain(name, secret, secretEntry)
 }
 
 // List returns the sorted names of managed vault entries.

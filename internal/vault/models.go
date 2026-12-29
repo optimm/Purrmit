@@ -43,7 +43,7 @@ func (Store) OpenModelReader(name string) (*ModelReader, error) {
 	if !ValidName(name) {
 		return nil, ErrInvalidName
 	}
-	token, err := readKeychain(name)
+	token, err := readKeychain(name, secretEntry)
 	if err != nil {
 		return nil, err
 	}

@@ -13,7 +13,7 @@ import (
 
 const agentProfileUsage = `       purrmit agent profile NAME`
 
-type modelProfile struct {
+type verifiedProfile struct {
 	snapshot       agentprofile.Profile
 	load           func(string) (agentprofile.Profile, error)
 	verifyLauncher func() bool
@@ -24,28 +24,28 @@ func runAgentProfile(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return serveLocalModels(ctx, grant, out)
+	return serveLocalAgent(ctx, grant, out)
 }
 
-func loadProfileGrant(args []string, load func(string) (agentprofile.Profile, error), verifyLauncher func() bool) (modelGrant, error) {
+func loadProfileGrant(args []string, load func(string) (agentprofile.Profile, error), verifyLauncher func() bool) (agentGrant, error) {
 	if len(args) != 1 || !vault.ValidName(args[0]) {
-		return modelGrant{}, errors.New("expected agent profile NAME")
+		return agentGrant{}, errors.New("expected agent profile NAME")
 	}
 	if !verifyLauncher() {
-		return modelGrant{}, errors.New("agent profile requires a verified Codex CLI direct parent on macOS with cgo")
+		return agentGrant{}, errors.New("agent profile requires a verified Codex CLI direct parent on macOS with cgo")
 	}
 	profile, err := load(args[0])
 	if err != nil {
-		return modelGrant{}, err
+		return agentGrant{}, err
 	}
 	if profile.Name != args[0] || agentprofile.Validate(profile) != nil {
-		return modelGrant{}, errors.New("invalid agent model profile")
+		return agentGrant{}, errors.New("invalid agent profile")
 	}
-	return modelGrant{
+	return agentGrant{
 		name:     profile.Credential,
 		cap:      profile.Cap,
 		duration: time.Duration(profile.Minutes) * time.Minute,
-		profile:  &modelProfile{snapshot: profile, load: load, verifyLauncher: verifyLauncher},
+		profile:  &verifiedProfile{snapshot: profile, load: load, verifyLauncher: verifyLauncher},
 	}, nil
 }
 
@@ -56,7 +56,7 @@ func bindCodexLauncher(parentPID func() int, verifyProcess func(int) bool) func(
 	}
 }
 
-func (profile *modelProfile) denial() string {
+func (profile *verifiedProfile) denial() string {
 	if !profile.verifyLauncher() {
 		return "launcher_unverified"
 	}
