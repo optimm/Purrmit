@@ -30,6 +30,7 @@ const usage = `Usage: agent-security demo
        agent-security [--state DIR] grant revoke GRANT_ID
        agent-security [--state DIR] receipt show GRANT_ID
 ` + vaultUsage + `
+` + agentModelsUsage + `
 
 Human commands use ~/.agent-security by default.
 Live GitHub App mode requires all three GitHub IDs and the Docker runtime options.
@@ -65,6 +66,8 @@ func runContext(ctx context.Context, args []string, out io.Writer) error {
 	switch args[0] {
 	case "vault":
 		return runVault(args[1:], os.Stdin, out, vault.Store{})
+	case "agent":
+		return runAgentModels(ctx, args[1:], out)
 	case "demo":
 		return runDemo(args[1:], out)
 	case "--state", "serve", "plan", "grant", "receipt":

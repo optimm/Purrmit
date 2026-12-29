@@ -97,6 +97,49 @@ static OSStatus next_vault_name(SecKeychainSearchRef search, void *name,
 	return status;
 }
 
+static OSStatus read_vault_item(SecKeychainRef keychain, void *name,
+    UInt32 name_length, void *buffer, UInt32 capacity, UInt32 *length) {
+	SecKeychainSearchRef search = NULL;
+	SecKeychainItemRef item = NULL;
+	OSStatus status = search_vault_items(keychain, name, name_length, &search);
+	if (status == errSecSuccess && search == NULL) {
+		status = errSecNotAvailable;
+	}
+	if (status == errSecSuccess) {
+		status = SecKeychainSearchCopyNext(search, &item);
+	}
+	if (status == errSecSuccess && item == NULL) {
+		status = errSecNotAvailable;
+	}
+	if (status == errSecSuccess) {
+		void *secret = NULL;
+		UInt32 secret_length = 0;
+		status = SecKeychainItemCopyContent(item, NULL, NULL, &secret_length, &secret);
+		if (status == errSecSuccess) {
+			if (secret == NULL || secret_length == 0 || secret_length > capacity) {
+				status = errSecNotAvailable;
+			} else {
+				memcpy(buffer, secret, secret_length);
+				*length = secret_length;
+			}
+		}
+		if (secret != NULL) {
+			volatile unsigned char *bytes = secret;
+			for (UInt32 i = 0; i < secret_length; i++) {
+				bytes[i] = 0;
+			}
+			SecKeychainItemFreeContent(NULL, secret);
+		}
+	}
+	if (item != NULL) {
+		CFRelease(item);
+	}
+	if (search != NULL) {
+		CFRelease(search);
+	}
+	return status;
+}
+
 static OSStatus remove_vault_item(SecKeychainRef keychain, void *name, UInt32 name_length) {
 	SecKeychainSearchRef search = NULL;
 	SecKeychainItemRef item = NULL;
@@ -219,5 +262,32 @@ func removeKeychain(name string) error {
 		return ErrNotFound
 	default:
 		return ErrUnavailable
+	}
+}
+
+func readKeychain(name string) ([]byte, error) {
+	keychainui.Mutex.Lock()
+	defer keychainui.Mutex.Unlock()
+
+	var allowed C.Boolean
+	keychain := C.open_vault_keychain(&allowed)
+	if keychain == 0 {
+		return nil, ErrUnavailable
+	}
+	defer C.close_vault_keychain(keychain, allowed)
+
+	buffer := make([]byte, MaxBytes)
+	var length C.UInt32
+	status := C.read_vault_item(keychain, unsafe.Pointer(unsafe.StringData(name)),
+		C.UInt32(len(name)), unsafe.Pointer(&buffer[0]), C.UInt32(len(buffer)), &length)
+	switch status {
+	case C.errSecSuccess:
+		return buffer[:int(length)], nil
+	case C.errSecItemNotFound:
+		clear(buffer)
+		return nil, ErrNotFound
+	default:
+		clear(buffer)
+		return nil, ErrUnavailable
 	}
 }

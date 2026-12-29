@@ -29,6 +29,9 @@ func TestStoreRejectsInvalidInput(t *testing.T) {
 	if err := store.Remove("INVALID"); err != ErrInvalidName {
 		t.Errorf("Remove with invalid name: %v", err)
 	}
+	if reader, err := store.OpenModelReader("INVALID"); reader != nil || err != ErrInvalidName {
+		t.Errorf("OpenModelReader with invalid name: %v, %v", reader, err)
+	}
 	if err := store.Add("valid", nil); err != ErrInvalidSecret {
 		t.Errorf("Add with empty secret: %v", err)
 	}

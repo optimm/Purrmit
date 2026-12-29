@@ -65,7 +65,7 @@ export function LocalCredentials({active}: {active: boolean}) {
   }
 
   return <Card title="Local credentials" aside={<Badge>macOS Keychain</Badge>}>
-    <p className="key-description">Store a secret in your default Keychain. The Vault displays public names only. Agents and the broker have no access to these credentials.</p>
+    <p className="key-description">Store a secret in your default Keychain. The Vault displays public names only. Saving a credential grants no access. CLI model listing uses a CLI-added credential and requires separate approval.</p>
     <form className="credential-form" onSubmit={submit}>
       <label>
         <span className="label">Credential name</span>

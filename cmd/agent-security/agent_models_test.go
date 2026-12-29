@@ -1,0 +1,283 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const modelHandshake = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+`
+
+func modelCall(id int) string {
+	return fmt.Sprintf("{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"tools/call\",\"params\":{\"name\":\"openai.models.list\"}}\n", id)
+}
+
+type modelListerFixture struct {
+	list  func(context.Context) ([]string, error)
+	close func()
+}
+
+func (fixture modelListerFixture) ListModels(ctx context.Context) ([]string, error) {
+	return fixture.list(ctx)
+}
+
+func (fixture modelListerFixture) Close() { fixture.close() }
+
+type modelOutput struct{ bytes.Buffer }
+
+func (*modelOutput) Close() error { return nil }
+
+func TestParseModelGrant(t *testing.T) {
+	for _, args := range [][]string{
+		{"models", "dedicated", "--cap", "1", "--duration", "1s"},
+		{"models", "dedicated", "--duration", "15m", "--cap", "10"},
+	} {
+		grant, err := parseModelGrant(args)
+		if err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		prompt := grant.approvalMessage()
+		for _, phrase := range []string{"dedicated", "openai.models.list", "https://api.openai.com/v1/models", "send this key to OpenAI", fmt.Sprint(grant.cap), grant.duration.String(), "stdio client", "model IDs", "identity is unverified"} {
+			if !strings.Contains(prompt, phrase) {
+				t.Errorf("missing %q in approval prompt", phrase)
+			}
+		}
+	}
+	for _, args := range [][]string{
+		{"models", "INVALID", "--cap", "1", "--duration", "1s"},
+		{"models", "key", "--cap", "0", "--duration", "1s"},
+		{"models", "key", "--cap", "11", "--duration", "1s"},
+		{"models", "key", "--cap", "1", "--duration", "999ms"},
+		{"models", "key", "--cap", "1", "--duration", "901s"},
+		{"models", "key", "--cap", "1", "--cap", "2"},
+		{"models", "key", "--cap", "1", "--approve", "1s"},
+		{"models", "key", "--cap", "1", "--duration", "1s", "--confirm"},
+	} {
+		if _, err := parseModelGrant(args); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+}
+
+func TestModelSessionDecisions(t *testing.T) {
+	privateError := errors.New("private-upstream-body")
+	for _, tc := range []struct {
+		name           string
+		calls          string
+		approved       bool
+		openErr        error
+		upstreamErr    error
+		wantResult     string
+		wantAudit      string
+		wantApprovals  int
+		wantOpens      int
+		wantDispatches int
+		wantClose      bool
+	}{
+		{name: "discovery only", calls: `{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n", wantResult: "openai.models.list"},
+		{name: "denied", calls: modelCall(2) + modelCall(3), wantResult: "approval_denied", wantAudit: "attempts=0 cap=1", wantApprovals: 1},
+		{name: "vault error", calls: modelCall(2), approved: true, openErr: privateError, wantResult: "vault_unavailable", wantAudit: "attempts=0 cap=1", wantApprovals: 1, wantOpens: 1},
+		{name: "upstream error", calls: modelCall(2) + modelCall(3), approved: true, upstreamErr: privateError, wantResult: "upstream_unavailable", wantAudit: "reason=upstream_unavailable attempts=1 cap=1", wantApprovals: 1, wantOpens: 1, wantDispatches: 1, wantClose: true},
+		{name: "cap", calls: modelCall(2) + modelCall(3), approved: true, wantResult: "cap_exhausted", wantAudit: "reason=cap_exhausted attempts=1 cap=1", wantApprovals: 1, wantOpens: 1, wantDispatches: 1, wantClose: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var approvals, opens, dispatches, closes int
+			var audit bytes.Buffer
+			out := &modelOutput{}
+			grant := modelGrant{name: "dedicated", cap: 1, duration: 5 * time.Second}
+			input := io.NopCloser(strings.NewReader(modelHandshake + tc.calls))
+			err := serveModelSession(context.Background(), grant, input, out, &audit,
+				func(_ context.Context, got modelGrant) bool {
+					approvals++
+					if got != grant {
+						t.Errorf("prompt received %+v, want %+v", got, grant)
+					}
+					return tc.approved
+				}, func(name string) (modelLister, error) {
+					opens++
+					if name != grant.name || approvals != 1 || !tc.approved {
+						t.Errorf("unexpected open of %q after %d approvals", name, approvals)
+					}
+					if tc.openErr != nil {
+						return nil, tc.openErr
+					}
+					return modelListerFixture{
+						list: func(context.Context) ([]string, error) {
+							dispatches++
+							return []string{"fixture-model"}, tc.upstreamErr
+						},
+						close: func() { closes++ },
+					}, nil
+				})
+			if err != nil || approvals != tc.wantApprovals || opens != tc.wantOpens || dispatches != tc.wantDispatches || closes > 1 || (closes == 1) != tc.wantClose {
+				t.Fatalf("err %v, approval %d, opens %d, dispatches %d, closes %d", err, approvals, opens, dispatches, closes)
+			}
+			if !strings.Contains(out.String(), tc.wantResult) || !strings.Contains(audit.String(), tc.wantAudit) {
+				t.Errorf("stdout %s, audit %s", out, &audit)
+			}
+			if strings.Contains(out.String()+audit.String(), privateError.Error()) || strings.Contains(audit.String(), "fixture-model") {
+				t.Errorf("private payload leaked: stdout %s, audit %s", out, &audit)
+			}
+			if strings.Contains(out.String(), "fixture-model") != (tc.name == "cap") {
+				t.Errorf("unexpected result data: %s", out)
+			}
+		})
+	}
+}
+
+func TestModelSessionExpiryAndInterrupt(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		interrupt   bool
+		blockFlight bool
+	}{
+		{name: "expiry idle"},
+		{name: "expiry in flight", blockFlight: true},
+		{name: "interrupt in flight", interrupt: true, blockFlight: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			input, client := io.Pipe()
+			defer client.Close()
+			serverOutput, output := io.Pipe()
+			defer serverOutput.Close()
+			defer output.Close()
+			started := make(chan struct{})
+			closed := make(chan struct{})
+			done := make(chan error, 1)
+			var audit bytes.Buffer
+			duration := 200 * time.Millisecond
+			if tc.interrupt {
+				duration = 5 * time.Second
+			}
+			go func() {
+				done <- serveModelSession(ctx, modelGrant{name: "key", cap: 2, duration: duration}, input, output, &audit,
+					func(context.Context, modelGrant) bool { return true }, func(string) (modelLister, error) {
+						return modelListerFixture{
+							list: func(callCtx context.Context) ([]string, error) {
+								close(started)
+								if tc.blockFlight {
+									<-callCtx.Done()
+								}
+								return []string{"fixture-model"}, nil
+							},
+							close: func() { close(closed) },
+						}, nil
+					})
+			}()
+			responses := make(chan string, 2)
+			go func() {
+				r := bufio.NewScanner(serverOutput)
+				for r.Scan() {
+					responses <- r.Text()
+				}
+				close(responses)
+			}()
+			if _, err := io.WriteString(client, modelHandshake+modelCall(2)); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("dispatch did not start")
+			}
+			if tc.interrupt {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("session did not stop")
+			}
+			select {
+			case <-closed:
+			default:
+				t.Fatal("credential reader was not closed")
+			}
+			_ = output.Close()
+			var got string
+			for response := range responses {
+				got += response
+			}
+			if strings.Contains(got, "fixture-model") == tc.blockFlight {
+				t.Errorf("unexpected result after shutdown: %s", got)
+			}
+			if tc.blockFlight {
+				want := "expired"
+				if tc.interrupt {
+					want = "interrupted"
+				}
+				if !strings.Contains(audit.String(), "reason="+want+" attempts=1 cap=2") {
+					t.Errorf("wrong audit: %s", &audit)
+				}
+			}
+		})
+	}
+}
+
+func TestModelSessionExpiryIncludesOpeningVault(t *testing.T) {
+	opening := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	closed := make(chan struct{})
+	dispatched := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	var audit bytes.Buffer
+	go func() {
+		done <- serveModelSession(context.Background(), modelGrant{name: "key", cap: 1, duration: 200 * time.Millisecond},
+			io.NopCloser(strings.NewReader(modelHandshake+modelCall(2))), &modelOutput{}, &audit,
+			func(context.Context, modelGrant) bool { return true }, func(string) (modelLister, error) {
+				close(opening)
+				<-release
+				return modelListerFixture{
+					list: func(context.Context) ([]string, error) {
+						dispatched <- struct{}{}
+						return nil, nil
+					},
+					close: func() { close(closed) },
+				}, nil
+			})
+	}()
+	select {
+	case <-opening:
+	case <-time.After(2 * time.Second):
+		t.Fatal("vault open did not start")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expiry waited for the vault")
+	}
+	if !strings.Contains(audit.String(), "reason=expired attempts=0 cap=1") {
+		t.Errorf("wrong audit: %s", &audit)
+	}
+	unblock()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("late credential reader was not closed")
+	}
+	select {
+	case <-dispatched:
+		t.Fatal("late credential reader dispatched")
+	default:
+	}
+}

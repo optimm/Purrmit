@@ -15,4 +15,7 @@ func TestStoreUnavailable(t *testing.T) {
 	if err := store.Remove("valid"); err != ErrUnavailable {
 		t.Errorf("Remove without Keychain: %v", err)
 	}
+	if reader, err := store.OpenModelReader("valid"); reader != nil || err != ErrUnavailable {
+		t.Errorf("OpenModelReader without Keychain: %v, %v", reader, err)
+	}
 }

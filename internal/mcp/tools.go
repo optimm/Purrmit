@@ -85,21 +85,11 @@ func hasAction(scope Scope) bool {
 
 // parseCall distinguishes invalid arguments from a well-formed call outside the session scope.
 func parseCall(params map[string]json.RawMessage, scope Scope) (call Call, allowed bool, valid bool) {
-	if json.Unmarshal(params["name"], &call.Name) != nil {
+	name, args, ok := parseToolParams(params)
+	if !ok {
 		return call, false, false
 	}
-	arg, provided := params["arguments"]
-	if len(params) != 1 && (!provided || len(params) != 2) {
-		return call, false, false
-	}
-	var args map[string]json.RawMessage
-	if provided {
-		var ok bool
-		args, ok = object(arg)
-		if !ok {
-			return call, false, false
-		}
-	}
+	call.Name = name
 	switch call.Name {
 	case discoverTool:
 		return call, true, len(args) == 0
@@ -128,6 +118,21 @@ func parseCall(params map[string]json.RawMessage, scope Scope) (call Call, allow
 	default:
 		return call, false, false
 	}
+}
+
+func parseToolParams(params map[string]json.RawMessage) (name string, args map[string]json.RawMessage, ok bool) {
+	if json.Unmarshal(params["name"], &name) != nil {
+		return "", nil, false
+	}
+	arg, provided := params["arguments"]
+	if !provided {
+		return name, nil, len(params) == 1
+	}
+	if len(params) != 2 {
+		return "", nil, false
+	}
+	args, ok = object(arg)
+	return name, args, ok
 }
 
 func readInt(raw json.RawMessage, value *int, max int) bool {

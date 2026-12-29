@@ -96,17 +96,17 @@ func parseID(raw json.RawMessage) (requestID, bool) {
 	return requestID{number: value}, err == nil && value >= -maxExactInteger && value <= maxExactInteger
 }
 
-func validInitialize(params map[string]json.RawMessage) bool {
+func validInitialize(params map[string]json.RawMessage, clientMetadata bool) bool {
 	var protocol, name, version string
 	if len(params) != 3 || !readText(params["protocolVersion"], &protocol, 32) {
 		return false
 	}
 	capabilities, ok := object(params["capabilities"])
-	if !ok || len(capabilities) != 0 {
+	if !ok || (!clientMetadata && len(capabilities) != 0) {
 		return false
 	}
 	client, ok := object(params["clientInfo"])
-	return ok && len(client) == 2 && readText(client["name"], &name, 128) && readText(client["version"], &version, 128)
+	return ok && (clientMetadata || len(client) == 2) && readText(client["name"], &name, 128) && readText(client["version"], &version, 128)
 }
 
 func object(raw []byte) (map[string]json.RawMessage, bool) {

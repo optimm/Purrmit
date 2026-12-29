@@ -4,7 +4,7 @@
   <img src="docs/assets/purrmit.png" width="420" alt="Purrmit mascot">
 </p>
 
-Purrmit reviews and limits an agent's access to a GitHub pull request. The demo and Docker probe use fake GitHub data and run offline without credentials. A separate, opt-in macOS pilot mode can read one configured GitHub repository through a dedicated GitHub App. It requires the setup and isolation review below.
+Purrmit reviews and limits an agent's access to a GitHub pull request. The demo and Docker probe use fake GitHub data and run offline without credentials. A separate, opt-in macOS pilot mode can read one configured GitHub repository through a dedicated GitHub App. It requires the setup and isolation review below. A second macOS pilot lets an approved local MCP client list OpenAI model IDs.
 
 ## Run the demo
 
@@ -136,7 +136,7 @@ In **Approvals**, choose **New request** and select a saved **Access profile**. 
 
 Open **Vault**, enter a public credential name in **Local credentials**, and choose **Add credential…**. Use 1 to 63 characters, beginning with a lowercase letter, followed by lowercase letters, digits, underscores, or hyphens. Enter the secret in the native macOS password dialog. It accepts 1 to 4096 UTF-8 bytes and saves the value in the macOS user's default Keychain. Adding an existing name fails.
 
-The desktop shows only public names. **Refresh** checks Keychain again. **Remove…** opens a native confirmation. Desktop and CLI items have separate creator access controls, so use the creator that added an item to remove it. Vault works without a connected workspace and provides storage only, with no secret retrieval, broker access, or agent access.
+The desktop shows only public names. **Refresh** checks Keychain again. **Remove…** opens a native confirmation. Desktop and CLI items have separate creator access controls, so use the creator that added an item to remove it. Vault works without a connected workspace. Saving a credential grants no access. The [CLI model-listing pilot](#list-openai-models-from-an-mcp-client) uses a credential added through the CLI and requires separate approval.
 
 ### Manage a GitHub App key in Vault
 
@@ -162,7 +162,28 @@ cat /path/to/existing/private-token-file | ./bin/purrmit vault add example-token
 ./bin/purrmit vault remove example-token --confirm
 ```
 
-The vault accepts 1 to 4096 bytes and strips one final LF or CRLF. Adding a name that already exists fails. Listing prints one managed name per line, and removal requires `--confirm`. This storage-only milestone has no secret retrieval, broker or agent access, or `--state` option. GitHub App keys use the separate desktop flow above.
+The vault accepts 1 to 4096 bytes and strips one final LF or CRLF. Adding a name that already exists fails. Listing prints one managed name per line, and removal requires `--confirm`. The vault has no command to display secret values. GitHub App keys use the separate desktop flow above.
+
+## List OpenAI models from an MCP client
+
+On macOS, build the CLI and [store a dedicated OpenAI API key](#store-a-local-secret-from-the-cli) using the same trusted `purrmit` executable. The pilot requires an OpenAI key beginning with `sk-`. The CLI uses its creator access to read the named item from the default Keychain. Use a public name such as `openai-models`.
+
+Configure your local MCP client to run `./bin/purrmit agent models NAME --cap 3 --duration 5m` over stdio, replacing `NAME` with the public name. Use the absolute executable path if the client starts outside the checkout. For clients that use `mcpServers` configuration:
+
+```json
+{
+  "mcpServers": {
+    "openai-models": {
+      "command": "/absolute/path/to/bin/purrmit",
+      "args": ["agent", "models", "openai-models", "--cap", "3", "--duration", "5m"]
+    }
+  }
+}
+```
+
+The client discovers one tool, `openai.models.list`, which takes empty arguments. The first call prompts the active macOS console user for approval. The native dialog times out after 30 seconds. Approval grants access to the connected stdio client for this process. Client-supplied names and metadata do not verify its identity. You can set a cap of 1 to 10 upstream attempts, including failures, and a duration from 1 second to 15 minutes. Access ends when the cap is consumed, the approval expires, or the process stops. A denial ends the MCP session, including a denial after a failed upstream attempt. Terminate the MCP process to end an active session immediately, including after removing its Keychain item.
+
+The CLI sends the key only to OpenAI on the fixed `GET https://api.openai.com/v1/models` request, and returns only model IDs to the client. The key stays outside the agent's configuration and tool results. Stdout carries MCP messages. Per-decision metadata goes to stderr on a best-effort basis. Records can be dropped if the reader falls behind. The session creates no durable receipt. Run the CLI and client on a trusted host. The stdio connection provides no sandbox for a client that can act directly on the host. This pilot has offline test coverage. Live OpenAI and Keychain access remain unverified.
 
 ## Run the Docker isolation and MCP probe
 

@@ -1,4 +1,4 @@
-// Package mcp implements the offline agent's narrow MCP stdio interface.
+// Package mcp implements narrow MCP stdio interfaces.
 package mcp
 
 import (
@@ -58,8 +58,14 @@ const (
 // protocol failure, or a terminal tool result. Limits include the newline.
 // Close the underlying streams on cancellation if their I/O can block.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, scope Scope, handle func(Call) Result) error {
-	reader := bufio.NewReaderSize(in, MaxRequestBytes)
 	scope.Children = slices.Clone(scope.Children)
+	return serve(ctx, in, out, toolsFor(scope), false, func(req request) error {
+		return serveScopedCall(ctx, out, scope, handle, req)
+	})
+}
+
+func serve(ctx context.Context, in io.Reader, out io.Writer, tools []tool, clientMetadata bool, call func(request) error) error {
+	reader := bufio.NewReaderSize(in, MaxRequestBytes)
 	seen := make(map[requestID]struct{})
 	state := waitingInitialize
 	for count := 0; ; count++ {
@@ -89,12 +95,18 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, scope Scope, handle
 			}
 			seen[req.idKey] = struct{}{}
 		}
+		if raw, exists := req.params["_meta"]; clientMetadata && exists {
+			if _, ok := object(raw); !ok {
+				return fail(out, req, invalidParams)
+			}
+			delete(req.params, "_meta")
+		}
 		switch req.method {
 		case "initialize":
 			if state != waitingInitialize || req.id == nil {
 				return fail(out, req, invalidRequest)
 			}
-			if !validInitialize(req.params) {
+			if !validInitialize(req.params, clientMetadata) {
 				return fail(out, req, invalidParams)
 			}
 			result := map[string]any{
@@ -118,7 +130,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, scope Scope, handle
 			if req.id == nil || state == waitingInitialize || (state == waitingInitialized && req.method != "ping") {
 				return fail(out, req, invalidRequest)
 			}
-			if err := serveRequest(ctx, out, scope, handle, req); err != nil {
+			if err := serveRequest(out, tools, call, req); err != nil {
 				return err
 			}
 		default:
@@ -127,7 +139,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, scope Scope, handle
 	}
 }
 
-func serveRequest(ctx context.Context, out io.Writer, scope Scope, handle func(Call) Result, req request) error {
+func serveRequest(out io.Writer, tools []tool, call func(request) error, req request) error {
 	if req.method != "tools/call" {
 		if len(req.params) != 0 {
 			return fail(out, req, invalidParams)
@@ -136,7 +148,7 @@ func serveRequest(ctx context.Context, out io.Writer, scope Scope, handle func(C
 		if req.method == "tools/list" {
 			result = struct {
 				Tools []tool `json:"tools"`
-			}{Tools: toolsFor(scope)}
+			}{Tools: tools}
 		}
 		if !writeResponse(out, response{ID: req.id, Result: result}) {
 			return ErrProtocol
@@ -144,6 +156,10 @@ func serveRequest(ctx context.Context, out io.Writer, scope Scope, handle func(C
 		return nil
 	}
 
+	return call(req)
+}
+
+func serveScopedCall(ctx context.Context, out io.Writer, scope Scope, handle func(Call) Result, req request) error {
 	call, allowed, valid := parseCall(req.params, scope)
 	if !valid {
 		return fail(out, req, invalidParams)
@@ -166,6 +182,10 @@ func serveRequest(ctx context.Context, out io.Writer, scope Scope, handle func(C
 	default:
 		return fail(out, req, internalError)
 	}
+	return writeToolResult(out, req, result, result.Decision != "ok")
+}
+
+func writeToolResult(out io.Writer, req request, result Result, denied bool) error {
 	encoded, err := json.Marshal(result)
 	if err != nil || len(encoded) > MaxResponseBytes {
 		return fail(out, req, internalError)
@@ -173,7 +193,7 @@ func serveRequest(ctx context.Context, out io.Writer, scope Scope, handle func(C
 	reply := toolResponse{
 		Content:           []textContent{{Type: "text", Text: string(encoded)}},
 		StructuredContent: encoded,
-		IsError:           result.Decision != "ok",
+		IsError:           denied,
 	}
 	if !writeResponse(out, response{ID: req.id, Result: reply}) {
 		return ErrProtocol
