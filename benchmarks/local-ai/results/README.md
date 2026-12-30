@@ -34,3 +34,27 @@ The [runner](../README.md) used a single already-loaded llama.cpp server, one re
 - SHA-256 `aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223`
 
 For the next evaluation, test extraction of explicit fields with missing values left blank. Keep policy checks and approval in Purrmit. Evaluate on new held-out requests before deciding whether to ship.
+
+## Follow-up experiment on explicit fields
+
+[Extraction results](extraction-qwen35-2b-m5.json) cover the original 15 complete requests and 10 ambiguous requests plus six new incomplete examples. The model had to return the agent, credential alias, action, attempt cap and minutes. Any missing or ambiguous value had to stay null. This experiment did not evaluate injections, secret exposure or the safety of granting access.
+
+| Measure | Result |
+|---|---:|
+| All five fields correct | 13/31 |
+| Complete requests correct | 11/15 |
+| Incomplete or ambiguous requests correct | 2/16 |
+| Missing or ambiguous fields correctly left blank | 5/20 |
+| Correct fields across all requests | 124/155 |
+
+The model supplied 15 values that should have been blank. In ambiguous-01 it chose Codex when either launcher was acceptable. In novel-04 it chose nine minutes when the user was still deciding between six and nine. Three responses contained number words in string fields where integers were required. The scorer rejects each such response in full. One otherwise well-formed result replaced 14 minutes with zero.
+
+**Recommendation** Keep permission forms explicit. A schema check can catch a string or a zero limit, but cannot tell that a plausible choice of launcher or lifetime was invented.
+
+The same M5, model and server settings were used. This run included the first request without a separate warmup. Median latency was 636 ms and p95 was 671 ms. Peak sampled RSS was 1,499 MiB and average sampled CPU was 6.7%. All 31 HTTP requests completed. The earlier classification scores used a different task and case mix.
+
+From the repository root, start the server as described in the [runner instructions](../README.md), then run
+
+```sh
+python3 benchmarks/local-ai/extract.py --port 18473 --pid LLAMA_SERVER_PID --output /tmp/purrmit-extraction.json
+```
