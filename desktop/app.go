@@ -38,6 +38,7 @@ type App struct {
 	credentials *credentialActions
 
 	touchIDAvailable func() bool
+	chooseMCPProject func() (string, error)
 }
 
 func newApp(state string, defaultState bool) *App {

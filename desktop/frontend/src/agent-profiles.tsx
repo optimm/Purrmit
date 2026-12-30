@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { agentExecutable, agentLabels, createAgentProfile, deleteAgentProfile, errorText, listAgentProfiles, listCredentials, localNamePattern, touchIDAvailable, type AgentProfile, type Agent, type APIMethod } from './control';
+import { agentExecutable, agentLabels, connectAgentProfile, createAgentProfile, deleteAgentProfile, errorText, listAgentProfiles, listCredentials, localNamePattern, touchIDAvailable, type AgentProfile, type Agent, type APIMethod } from './control';
 import { validEndpoint, endpointHint } from './api-endpoint';
 import { Badge, Card, Icon } from './ui';
 
@@ -129,6 +129,29 @@ export function AgentProfiles() {
     }
   }
 
+  async function connect(profile: AgentProfile) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(`connect:${profile.Name}`);
+    setFeedback(null);
+    try {
+      const added = await connectAgentProfile(profile.Name);
+      const launcher = agentLabels[profile.Agent];
+      const result = added
+        ? `Added the MCP configuration for ${profile.Name} to ${launcher}.`
+        : `The MCP configuration for ${profile.Name} is already present in ${launcher}.`;
+      const trust = profile.Agent === 'claude' ? ' If prompted, enable the project MCP server in Claude Code.' : '';
+      setFeedback({message: `${result} Restart or reload ${launcher} to apply it.${trust} The MCP session still requires approval.`});
+    } catch (error) {
+      const message = errorText(error);
+      const canceled = message === 'MCP configuration canceled';
+      setFeedback({message: canceled ? 'MCP configuration canceled.' : message, error: !canceled});
+    } finally {
+      pending.current = false;
+      setBusy('');
+    }
+  }
+
   return <Card title="Agent permission profiles">
     <p className="sub">Set limits for OpenAI model listing or a custom HTTPS API read. Each profile applies to the selected launcher and requires native approval for each MCP session.</p>
     <div className="actions">
@@ -229,6 +252,7 @@ export function AgentProfiles() {
     </div>}
     <section className="credential-list" aria-labelledby="agent-profiles-heading">
       <div className="credential-list-header"><h3 id="agent-profiles-heading">Saved agent profiles</h3></div>
+      {!!profiles?.length && <p className="small profile-feedback" id="agent-profile-connect-hint">Use Connect for credentials added in the desktop Vault. Use Manual MCP configuration for CLI-added credentials.</p>}
       {profileError && <p className="feedback error profile-feedback" role="alert">Couldn’t load agent profiles. {profileError}</p>}
       {executableError && <p className="feedback error profile-feedback" role="alert">Couldn’t load the desktop executable path. {executableError}</p>}
       {!profiles && !profileError && <p className="credential-empty small" role="status">Loading agent profiles…</p>}
@@ -242,6 +266,8 @@ export function AgentProfiles() {
                 ? <><code>{profile.Method} {profile.Endpoint}</code> · {profile.Field ? <>Field <code>{profile.Field}</code></> : 'Status only'}</>
                 : 'List OpenAI models'}</p>
             </div>
+            <button className="btn" type="button" disabled={!!busy || !!profileError || !executable} aria-label={`Connect agent profile ${profile.Name}`}
+              aria-describedby="agent-profile-connect-hint" onClick={() => void connect(profile)}>{busy === `connect:${profile.Name}` ? 'Connecting…' : 'Connect…'}</button>
             <button className="btn danger" type="button" disabled={!!busy || !!profileError} aria-label={`Remove agent profile ${profile.Name}`}
               onClick={() => void remove(profile.Name)}>{busy === `remove:${profile.Name}` ? 'Removing…' : 'Remove…'}</button>
           </div>
@@ -272,9 +298,9 @@ function ProfileConfig({profile, executable}: {profile: AgentProfile; executable
   }
 
   return <details className="agent-profile-config" onToggle={event => { if (!event.currentTarget.open) setNotice(''); }}>
-    <summary>MCP configuration</summary>
+    <summary>Manual MCP configuration</summary>
     <p className="small">{codex
-      ? <>Add this to <code>~/.codex/config.toml</code>.</>
+      ? <>Add this to <code>~/.codex/config.toml</code> or to <code>config.toml</code> in your custom <code>CODEX_HOME</code>.</>
       : <>Add this server to your project’s <code>.mcp.json</code>.</>} The signed {agentLabels[profile.Agent]} process must launch Purrmit directly.</p>
     <p className="small">This path uses the desktop’s Keychain access. For a CLI-added credential, replace it with the absolute path to the <code>bin/purrmit</code> that added it.</p>
     <pre><code>{config}</code></pre>

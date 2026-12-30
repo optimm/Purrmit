@@ -118,6 +118,9 @@ func (a *App) startVault(ctx context.Context) {
 	const cancel = "Cancel"
 	a.vaultMu.Lock()
 	defer a.vaultMu.Unlock()
+	a.chooseMCPProject = func() (string, error) {
+		return runtime.OpenDirectoryDialog(ctx, runtime.OpenDialogOptions{Title: "Choose the Claude Code project"})
+	}
 	a.vault = &vaultActions{
 		chooseFile: func(title string) (string, error) {
 			return runtime.OpenFileDialog(ctx, runtime.OpenDialogOptions{Title: title})

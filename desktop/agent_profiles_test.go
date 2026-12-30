@@ -128,3 +128,119 @@ func TestDesktopAgentProfileTouchIDRequirement(t *testing.T) {
 		t.Fatalf("list did not retain the Touch ID requirement: %v, %v", profiles, err)
 	}
 }
+
+func TestDesktopConnectCodexProfile(t *testing.T) {
+	home := mcpConfigTestDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	profile := agentprofile.Profile{Name: "workspace", Agent: agentprofile.AgentCodex, Credential: "api_key",
+		Action: agentprofile.ActionModelsList, Cap: 2, Minutes: 5}
+	if err := agentprofile.Create(profile); err != nil {
+		t.Fatal(err)
+	}
+	app := newApp("unused", true)
+	t.Cleanup(app.close)
+	configDir := filepath.Join(home, ".codex")
+	config := filepath.Join(configDir, "config.toml")
+	executable, err := app.AgentExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmed := false
+	var dialogErr error
+	app.vault = &vaultActions{confirm: func(title, message, action string) (bool, error) {
+		if !strings.Contains(title, profile.Name) || !strings.Contains(message, "Codex CLI") ||
+			!strings.Contains(message, config) || !strings.Contains(message, executable) ||
+			strings.Contains(message, profile.Credential) || action != "Add MCP Entry" {
+			t.Error("unexpected native confirmation")
+		}
+		return confirmed, dialogErr
+	}}
+	if added, err := app.ConnectAgentProfile(profile.Name); added || err != errAgentConnectCanceled {
+		t.Fatalf("canceled connect = %v, %v", added, err)
+	}
+	dialogErr = errors.New("private dialog error")
+	if added, err := app.ConnectAgentProfile(profile.Name); added || err != errAgentConnectDialog {
+		t.Fatalf("dialog failure = %v, %v", added, err)
+	}
+	if _, err := os.Stat(configDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unconfirmed connect affected default directory: %v", err)
+	}
+	confirmed, dialogErr = true, nil
+	if added, err := app.ConnectAgentProfile(profile.Name); !added || err != nil {
+		t.Fatalf("confirmed connect = %v, %v", added, err)
+	}
+	info, err := os.Stat(configDir)
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Fatalf("default directory = %v, %v", info, err)
+	}
+	if added, err := app.ConnectAgentProfile(profile.Name); added || err != nil {
+		t.Fatalf("repeated connect = %v, %v", added, err)
+	}
+	if app.selected != "" || app.owned != nil {
+		t.Fatal("connect selected a broker")
+	}
+	override := mcpConfigTestDir(t)
+	t.Setenv("CODEX_HOME", override)
+	config = filepath.Join(override, "config.toml")
+	if added, err := app.ConnectAgentProfile(profile.Name); !added || err != nil {
+		t.Fatalf("connect with override = %v, %v", added, err)
+	}
+	t.Setenv("CODEX_HOME", "relative")
+	if added, err := app.ConnectAgentProfile(profile.Name); added || err != errAgentConnectPath {
+		t.Fatalf("connect with relative override = %v, %v", added, err)
+	}
+}
+
+func TestDesktopConnectClaudeRechecksProfileGeneration(t *testing.T) {
+	t.Setenv("HOME", mcpConfigTestDir(t))
+	project := mcpConfigTestDir(t)
+	config := filepath.Join(project, ".mcp.json")
+	profile := agentprofile.Profile{Name: "workspace", Agent: agentprofile.AgentClaude, Credential: "api_key",
+		Action: agentprofile.ActionModelsList, Cap: 2, Minutes: 5}
+	if err := agentprofile.Create(profile); err != nil {
+		t.Fatal(err)
+	}
+	app := newApp("unused", true)
+	t.Cleanup(app.close)
+	recreate := true
+	app.vault = &vaultActions{confirm: func(_ string, message string, _ string) (bool, error) {
+		if !strings.Contains(message, config) || !strings.Contains(message, "Claude Code") || !strings.Contains(message, "commit") {
+			t.Error("unexpected Claude Code confirmation")
+		}
+		if recreate {
+			if err := agentprofile.Delete(profile.Name); err != nil {
+				t.Fatal(err)
+			}
+			if err := agentprofile.Create(profile); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return true, nil
+	}}
+	app.chooseMCPProject = func() (string, error) { return "", nil }
+	if added, err := app.ConnectAgentProfile(profile.Name); added || err != errAgentConnectCanceled {
+		t.Fatalf("canceled project selection = %v, %v", added, err)
+	}
+	app.chooseMCPProject = func() (string, error) { return project, nil }
+	if added, err := app.ConnectAgentProfile(profile.Name); added || err != errAgentConnectChanged {
+		t.Fatalf("recreated profile connect = %v, %v", added, err)
+	}
+	if _, err := os.Stat(config); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale confirmation affected project configuration: %v", err)
+	}
+	recreate = false
+	if added, err := app.ConnectAgentProfile(profile.Name); !added || err != nil {
+		t.Fatalf("connect after fresh confirmation = %v, %v", added, err)
+	}
+}
+
+func mcpConfigTestDir(t *testing.T) string {
+	t.Helper()
+	// macOS exposes the temporary directory under the /var symlink.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
