@@ -11,8 +11,8 @@ const launchers = ['codex', 'claude'] as const;
 type Step = 1 | 2 | 3 | 4 | 5;
 type CheckStatus = Awaited<ReturnType<typeof checkAgentProfile>>;
 
-export function AgentOnboarding({onClose, onSessions, onBusy}: {
-  onClose: () => void; onSessions: () => void; onBusy: (busy: boolean) => void;
+export function AgentOnboarding({onClose, onSessions, onBusy, onCredentialChange}: {
+  onClose: () => void; onSessions: () => void; onBusy: (busy: boolean) => void; onCredentialChange: () => void;
 }) {
   const [step, setStep] = useState<Step>(1);
   const [agent, setAgent] = useState<Agent | null>(null);
@@ -97,7 +97,7 @@ export function AgentOnboarding({onClose, onSessions, onBusy}: {
       </div>
     </Card>}
     {agent && (step === 2 || step === 3) && <SetupPermissions agent={agent} step={step} onStep={goTo} onBusy={updateBusy}
-      onSaved={profileSaved}/>}
+      onSaved={profileSaved} onCredentialChange={onCredentialChange}/>}
     {step === 4 && profile && <Card title="Saved agent profile" aside={<Badge tone="green">Saved</Badge>}>
       <dl className="onboarding-summary">
         <div><dt>Profile</dt><dd>{profile.Name}</dd></div>

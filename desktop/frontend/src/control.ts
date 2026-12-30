@@ -40,6 +40,7 @@ export type AgentProfile = {
   | { Action: 'openai.models.list' }
   | { Action: 'api.read'; Method: APIMethod; Endpoint: string; Field?: string }
 );
+export type CredentialReminder = { Credential: string; ExpiresOn: string; RotateOn: string };
 export type CredentialPolicy = {
   Credential: string; Agent: Agent | 'either' | 'blocked'; Action: AgentProfile['Action'];
   Cap: number; Minutes: number; RequireTouchID: boolean;
@@ -87,6 +88,8 @@ declare global {
       AddAPICredential: (name: string, method: APIMethod, endpoint: string) => Promise<void>;
       AddCredential: (name: string) => Promise<void>;
       RemoveCredential: (name: string) => Promise<void>;
+      ListCredentialReminders: () => Promise<CredentialReminder[] | null>;
+      SaveCredentialReminder: (reminder: CredentialReminder) => Promise<void>;
       GetCredentialPolicy: (name: string) => Promise<CredentialPolicy | null>;
       SaveCredentialPolicy: (policy: CredentialPolicy) => Promise<void>;
       RemoveCredentialPolicy: (name: string) => Promise<void>;
@@ -153,6 +156,18 @@ export async function listCredentials(): Promise<string[]> {
   const bridge = window.go?.main?.App;
   if (!bridge?.ListCredentials) throw new Error('Open Purrmit in its native desktop window.');
   return (await bridge.ListCredentials()) ?? [];
+}
+
+export async function listCredentialReminders(): Promise<CredentialReminder[]> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.ListCredentialReminders) throw new Error('Open Purrmit in its native desktop window.');
+  return (await bridge.ListCredentialReminders()) ?? [];
+}
+
+export async function saveCredentialReminder(reminder: CredentialReminder): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.SaveCredentialReminder) throw new Error('Open Purrmit in its native desktop window.');
+  await bridge.SaveCredentialReminder(reminder);
 }
 
 export async function getCredentialPolicy(name: string): Promise<CredentialPolicy | null> {

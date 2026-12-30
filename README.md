@@ -140,6 +140,12 @@ The desktop lists public names. **Refresh** checks Keychain again. **Remove…**
 
 The local desktop build is ad-hoc signed. Rebuilding or re-signing can change the identity Keychain uses for its access control, even at the same path. Keep the build that enrolled the credentials or remove its entries before replacing it. If the replacement cannot access an old item, enroll the credential again under a new name.
 
+### Set reminders for a local credential
+
+In **Vault → Saved credentials**, choose **Reminders** beside a credential. Set an optional **Expiry date** or **Rotate by date**, then choose **Save reminders**. Use **Clear reminders** to remove both dates. The Vault badge counts each credential once if either date is within 7 days or overdue, using the Mac’s local calendar.
+
+Reminders are shown only in Purrmit. They store the credential name and dates and follow that name if you remove and add it again. They never change, rotate, or block a credential or send notifications.
+
 ### Limit local MCP use of a credential
 
 In **Vault → Local credentials**, choose **Usage policy** beside a saved name. Select verified **Codex CLI**, verified **Claude Code**, **Either verified launcher**, or **Block all local MCP use**. Choose the action, a maximum of 1 to 10 upstream attempts, and a maximum of 1 to 15 minutes per session. To require biometric approval, select **Require Touch ID in the managed profile**. Choose **Save policy…** and review the credential name and scope in the native confirmation.

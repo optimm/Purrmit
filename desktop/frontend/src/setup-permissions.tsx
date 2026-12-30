@@ -29,12 +29,13 @@ function policyBlock(policy: CredentialPolicy | null, selection: Selection, agen
 const inRange = (value: string, max: number) =>
   Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= max;
 
-export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
+export function SetupPermissions({agent, step, onStep, onSaved, onBusy, onCredentialChange}: {
   agent: Agent;
   step: 2 | 3;
   onStep: (step: 1 | 2 | 3) => void;
   onSaved: (profile: AgentProfile) => void;
   onBusy: (busy: boolean) => void;
+  onCredentialChange: () => void;
 }) {
   const [labels, setLabels] = useState<string[] | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -133,6 +134,7 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
       if (adding) {
         if (scope.Action === 'api.read') await addAPICredential(credential, scope.Method, scope.Endpoint);
         else await changeCredential('AddCredential', credential);
+        onCredentialChange();
         setAdded(previous => new Map(previous).set(credential, next));
         setLabels(previous => [...(previous ?? []), credential].sort());
         setLabel(credential);

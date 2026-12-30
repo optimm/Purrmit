@@ -37,6 +37,10 @@ type credentialActions struct {
 func (a *App) ListCredentials() ([]string, error) {
 	a.vaultMu.Lock()
 	defer a.vaultMu.Unlock()
+	return a.listCredentialsLocked()
+}
+
+func (a *App) listCredentialsLocked() ([]string, error) {
 	if a.credentials == nil || a.ctx.Err() != nil {
 		return nil, errVaultUnavailable
 	}

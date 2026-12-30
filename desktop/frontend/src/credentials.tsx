@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   addAPICredential, changeCredential, errorText, getCredentialPolicy, listCredentials, localNamePattern,
-  resetCredentialPolicy, saveCredentialPolicy, type APIMethod, type CredentialPolicy,
+  resetCredentialPolicy, saveCredentialPolicy, saveCredentialReminder, type APIMethod, type CredentialPolicy, type CredentialReminder,
 } from './control';
+import type { ReminderState } from './credential-reminders';
+import { reminderStatus } from './reminder-dates';
 import { endpointHint, validEndpoint } from './api-endpoint';
 import { Badge, Card, Icon } from './ui';
 
@@ -12,7 +14,7 @@ function defaultPolicy(name: string): CredentialPolicy {
   return {Credential: name, Agent: 'blocked', Action: 'openai.models.list', Cap: 1, Minutes: 1, RequireTouchID: false};
 }
 
-export function LocalCredentials({active}: {active: boolean}) {
+export function LocalCredentials({active, reminders, today}: {active: boolean; reminders: ReminderState; today: string}) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState('ordinary');
   const [method, setMethod] = useState<APIMethod>('GET');
@@ -22,6 +24,9 @@ export function LocalCredentials({active}: {active: boolean}) {
   const [busy, setBusy] = useState('');
   const [feedback, setFeedback] = useState<{message: string; error?: boolean} | null>(null);
   const [policy, setPolicy] = useState<PolicyEditor | null>(null);
+  const [reminderDraft, setReminderDraft] = useState<CredentialReminder | null>(null);
+  const [reminderError, setReminderError] = useState('');
+  const reminderButton = useRef<HTMLButtonElement | null>(null);
   const pending = useRef(false);
   const validName = localNamePattern.test(name);
   const customAPI = kind === 'api';
@@ -43,6 +48,7 @@ export function LocalCredentials({active}: {active: boolean}) {
     setBusy('list');
     setFeedback(null);
     setPolicy(null);
+    setReminderDraft(null);
     try {
       await load();
     } finally {
@@ -67,9 +73,11 @@ export function LocalCredentials({active}: {active: boolean}) {
       if (adding) {
         setName('');
         setEndpoint('');
-      } else if (policy?.draft.Credential === target) {
-        setPolicy(null);
+      } else {
+        if (policy?.draft.Credential === target) setPolicy(null);
+        if (reminderDraft?.Credential === target) setReminderDraft(null);
       }
+      void reminders.refresh();
       setFeedback({message: adding ? `Added ${target}.` : `Removed ${target}.`});
       await load();
     } catch (error) {
@@ -85,6 +93,7 @@ export function LocalCredentials({active}: {active: boolean}) {
     if (pending.current) return;
     setFeedback(null);
     setPolicy(null);
+    setReminderDraft(null);
     if (policy?.draft.Credential === target) return;
     pending.current = true;
     setBusy(`policy:${target}`);
@@ -113,6 +122,46 @@ export function LocalCredentials({active}: {active: boolean}) {
     } catch (error) {
       const message = errorText(error);
       setFeedback({message, error: message !== 'Credential usage policy change canceled'});
+    } finally {
+      pending.current = false;
+      setBusy('');
+    }
+  }
+
+  function openReminders(target: string, button: HTMLButtonElement) {
+    if (pending.current || !reminders.byName) return;
+    if (reminderDraft?.Credential === target) {
+      closeReminders();
+      return;
+    }
+    reminderButton.current = button;
+    setFeedback(null);
+    setPolicy(null);
+    setReminderError('');
+    setReminderDraft(reminders.byName.get(target) ?? { Credential: target, ExpiresOn: '', RotateOn: '' });
+  }
+
+  function closeReminders() {
+    setReminderDraft(null);
+    setReminderError('');
+    const button = reminderButton.current;
+    window.requestAnimationFrame(() => button?.focus());
+  }
+
+  async function changeReminder(clear: boolean) {
+    if (pending.current || !reminderDraft) return;
+    const reminder = clear ? { ...reminderDraft, ExpiresOn: '', RotateOn: '' } : reminderDraft;
+    pending.current = true;
+    setBusy(clear ? 'reminders-clear' : 'reminders-save');
+    setReminderError('');
+    try {
+      await saveCredentialReminder(reminder);
+      closeReminders();
+      const cleared = !reminder.ExpiresOn && !reminder.RotateOn;
+      setFeedback({message: `Reminders ${cleared ? 'cleared' : 'saved'} for ${reminder.Credential}.`});
+      void reminders.refresh();
+    } catch (error) {
+      setReminderError(errorText(error));
     } finally {
       pending.current = false;
       setBusy('');
@@ -170,12 +219,15 @@ export function LocalCredentials({active}: {active: boolean}) {
     <section className="credential-list" aria-labelledby="credential-list-heading">
       <div className="credential-list-header">
         <h3 id="credential-list-heading">Saved credentials</h3>
-        <button className="btn" type="button" disabled={!!busy} onClick={() => void refresh()} aria-label="Refresh credentials">
+        <button className="btn" type="button" disabled={!!busy} onClick={() => { void refresh(); void reminders.refresh(); }} aria-label="Refresh credentials">
           <Icon name="refresh"/>{busy === 'list' ? 'Refreshing…' : 'Refresh'}
         </button>
       </div>
       {loadError && <div className="feedback key-feedback error" role="alert">
         <Icon name="info"/><span>Couldn’t load credentials. {loadError}</span>
+      </div>}
+      {reminders.error && <div className="feedback key-feedback error" role="alert">
+        <Icon name="info"/><span>Couldn’t load reminders. {reminders.error}</span>
       </div>}
       {names === null && !loadError && <p className="credential-empty small" role="status">Loading credentials…</p>}
       {names?.length === 0 && !loadError && <p className="credential-empty small">No saved credentials yet.</p>}
@@ -186,10 +238,17 @@ export function LocalCredentials({active}: {active: boolean}) {
             aria-expanded={policy?.draft.Credential === target} onClick={() => void openPolicy(target)}>
             {busy === `policy:${target}` ? 'Loading…' : 'Usage policy'}
           </button>
+          <button className="btn" type="button" disabled={!!busy || !reminders.byName}
+            aria-label={`Reminders for ${target}`} aria-expanded={reminderDraft?.Credential === target}
+            onClick={event => openReminders(target, event.currentTarget)}>Reminders</button>
           <button className="btn danger" type="button" disabled={!!busy} aria-label={`Remove credential ${target}`}
             onClick={() => void change('RemoveCredential', target)}>
             {busy === `remove:${target}` ? 'Removing…' : 'Remove…'}
           </button>
+          <CredentialReminderDates reminder={reminders.byName?.get(target)} today={today}/>
+          {reminderDraft?.Credential === target && <CredentialReminderForm key={target} draft={reminderDraft} busy={busy}
+            saved={!!reminders.byName?.has(target)} error={reminderError} onEdit={setReminderDraft}
+            onSave={clear => void changeReminder(clear)} onCancel={closeReminders}/>}
           {policy?.draft.Credential === target && <CredentialPolicyForm editor={policy} busy={busy}
             onEdit={draft => { setFeedback(null); setPolicy({...policy, draft, edited: true}); }}
             onChange={reset => void changePolicy(reset)}/>}
@@ -197,6 +256,49 @@ export function LocalCredentials({active}: {active: boolean}) {
       </ul>}
     </section>
   </Card>;
+}
+
+function CredentialReminderDates({reminder, today}: {reminder?: CredentialReminder; today: string}) {
+  if (!reminder) return null;
+  return <dl className="credential-reminder-dates">
+    {([['Expiry date', reminder.ExpiresOn], ['Rotate by date', reminder.RotateOn]] as const).map(([label, date]) => {
+      const status = reminderStatus(date, today);
+      return <div key={label}>
+        <dt>{label}</dt>
+        <dd>{date ? <time dateTime={date}>{date}</time> : 'Not set'}
+          {status && <Badge tone={status === 'Overdue' ? 'red' : 'amber'}>{status}</Badge>}
+        </dd>
+      </div>;
+    })}
+  </dl>;
+}
+
+function CredentialReminderForm({draft, busy, saved, error, onEdit, onSave, onCancel}: {
+  draft: CredentialReminder; busy: string; saved: boolean; error: string;
+  onEdit: (reminder: CredentialReminder) => void; onSave: (clear: boolean) => void; onCancel: () => void;
+}) {
+  return <form className="credential-policy-form credential-reminder-form" aria-label={`Reminders for ${draft.Credential}`}
+    onSubmit={event => { event.preventDefault(); onSave(false); }}>
+    <p className="small">Optional dates for in-app reminders.</p>
+    <fieldset className="credential-policy-fields" disabled={!!busy}>
+      <label><span className="label">Expiry date</span>
+        <input type="date" autoFocus min="0001-01-01" max="9999-12-31" value={draft.ExpiresOn}
+          onChange={event => onEdit({...draft, ExpiresOn: event.target.value})}/>
+      </label>
+      <label><span className="label">Rotate by date</span>
+        <input type="date" min="0001-01-01" max="9999-12-31" value={draft.RotateOn}
+          onChange={event => onEdit({...draft, RotateOn: event.target.value})}/>
+      </label>
+      {error && <p className="feedback key-feedback error credential-reminder-error" role="alert">{error}</p>}
+      <div className="credential-policy-buttons">
+        <button className="btn primary" type="submit">{busy === 'reminders-save' ? 'Saving…' : 'Save reminders'}</button>
+        {saved && <button className="btn" type="button" onClick={() => onSave(true)}>
+          {busy === 'reminders-clear' ? 'Clearing…' : 'Clear reminders'}
+        </button>}
+        <button className="btn" type="button" onClick={onCancel}>Cancel</button>
+      </div>
+    </fieldset>
+  </form>;
 }
 
 function CredentialPolicyForm({editor, busy, onEdit, onChange}: {

@@ -5,6 +5,8 @@ import { AgentProfiles } from './agent-profiles';
 import { Approvals } from './approvals';
 import { AgentOnboarding } from './onboarding';
 import { brokerFlag, call, errorText, scopeText, type AccessProfile, type AppConfig, type Overview, type Preview } from './control';
+import { useCredentialReminders } from './credential-reminders';
+import { countDueCredentials, localCalendarDate } from './reminder-dates';
 import { Badge, Card, Empty, Heading, Icon, Repo } from './ui';
 import { Activity, Profiles, Sessions, Vault, type TransientRead } from './workspace';
 import './style.css';
@@ -77,6 +79,10 @@ function App() {
   const snapshotGeneration = useRef(0);
   const refreshInFlight = useRef(false);
   const [clock, setClock] = useState(Date.now);
+  const today = localCalendarDate(new Date(clock));
+  const reminders = useCredentialReminders(view === 'vault', today);
+  const dueCredentials = reminders.byName ? countDueCredentials(reminders.byName.values(), today) : 0;
+  const vaultCountLabel = dueCredentials === 1 ? '1 credential' : `${dueCredentials} credentials`;
   const viewport = useRef<HTMLDivElement>(null);
 
   const clearRead = useCallback(() => {
@@ -320,10 +326,12 @@ function App() {
       <div className="group-label">{name}</div>
       {(Object.keys(views) as View[]).filter(key => views[key].section === name).map(key => <button
         key={key} className={`nav ${view === key ? 'active' : ''}`}
-        aria-label={key === 'approvals' && pending.length > 0 ? `Approvals, ${pending.length} pending` : views[key].label}
+        aria-label={key === 'approvals' && pending.length > 0 ? `Approvals, ${pending.length} pending`
+          : key === 'vault' && dueCredentials > 0 ? `Vault, ${vaultCountLabel} due within 7 days or overdue` : views[key].label}
         aria-current={view === key ? 'page' : undefined} disabled={agentSetupBusy} onClick={() => navigate(key)}>
         <Icon name={key}/><span className="nav-label">{views[key].label}</span>
         {key === 'approvals' && pending.length > 0 && <span className="count">{pending.length}</span>}
+        {key === 'vault' && dueCredentials > 0 && <span className="count vault-count" aria-hidden="true">{dueCredentials}</span>}
       </button>)}
     </div>;
   }
@@ -352,8 +360,8 @@ function App() {
       </header>
       <div className="view" ref={viewport}>
         <div className="page">
-          <div hidden={view !== 'vault'}><Vault active={view === 'vault'} app={app} policy={overview?.Policy}/></div>
-          {view === 'profiles' && agentSetup && <AgentOnboarding onBusy={setAgentSetupBusy}
+          <div hidden={view !== 'vault'}><Vault active={view === 'vault'} app={app} policy={overview?.Policy} reminders={reminders} today={today}/></div>
+          {view === 'profiles' && agentSetup && <AgentOnboarding onBusy={setAgentSetupBusy} onCredentialChange={reminders.refresh}
             onClose={() => {
               restoreSetupFocus.current = true;
               setAgentSetup(false);

@@ -2,6 +2,7 @@ import React, { useState, type FormEvent } from 'react';
 import { at, errorText, manageAppKey, maxMinutesIn, minutesIn, permitsChecks, scopeText, words, type AccessProfile, type AppConfig, type Grant, type KeyOperation, type Policy, type ReadResult } from './control';
 import { Badge, Card, Empty, Heading, Icon, Note, Repo, Roles, Scope } from './ui';
 import { LocalCredentials } from './credentials';
+import type { ReminderState } from './credential-reminders';
 
 export type TransientRead = { id: string; value: ReadResult };
 
@@ -133,12 +134,14 @@ function AppKeyManagement() {
   </Card>;
 }
 
-export function Vault({active, app, policy}: {active: boolean; app?: AppConfig; policy?: Policy}) {
+export function Vault({active, app, policy, reminders, today}: {
+  active: boolean; app?: AppConfig; policy?: Policy; reminders: ReminderState; today: string;
+}) {
   return <>
     <Heading kicker="Credential boundary" title="Vault">
       Manage credentials stored on this Mac.
     </Heading>
-    <LocalCredentials active={active}/>
+    <LocalCredentials active={active} reminders={reminders} today={today}/>
     <details className="card vault-details">
       <summary><span>GitHub App</span>{policy && <Badge tone={app ? 'green' : 'amber'}>{app ? 'Configured' : 'Offline adapter'}</Badge>}</summary>
       <div className="vault-details-body">
