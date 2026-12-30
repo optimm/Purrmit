@@ -1,6 +1,7 @@
 import React, { useRef, useState, type FormEvent } from 'react';
 import { agentLabels, draftAgentPermissions, errorText, type AgentPermissionDraft } from './control';
 import { apiTemplates } from './integration-templates';
+import { LocalModel } from './local-model';
 
 const examples = [
   ['OpenAI models', 'Let Codex list OpenAI models for 5 minutes with 3 attempts.'],
@@ -13,7 +14,7 @@ const draftErrors = new Map([
   ['Use a supported action with one named agent, 1–10 attempts, and 1–15 minutes, or fill in the form manually.',
     'Use one of the example phrases with one agent, 1 to 10 attempts, and 1 to 15 minutes.'],
   ['The local model is unavailable. Fill in the form manually.',
-    'Start your offline llama-server at 127.0.0.1:18473 and try again, or continue with manual setup.'],
+    'Start the local model above or check your own offline llama-server, then try again. You can also continue with manual setup.'],
   ['A local draft is already in progress. Try again or fill in the form manually.',
     'A local draft is already in progress. Try again shortly or continue with manual setup.'],
 ]);
@@ -24,6 +25,7 @@ export function PermissionDraft({agentRevision, onUse}: {
   agentRevision: number;
   onUse: (draft: AgentPermissionDraft) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [request, setRequest] = useState<Request | null>(null);
   const [waiting, setWaiting] = useState(false);
@@ -63,10 +65,11 @@ export function PermissionDraft({agentRevision, onUse}: {
     }
   }
 
-  return <details className="onboarding-draft">
+  return <details className="onboarding-draft" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>Draft permissions with local AI <span className="small">Experimental</span></summary>
     <div className="onboarding-draft-content">
-      <p className="sub">Only the request text is sent when you select Draft permissions. It goes to a trusted offline llama-server you run at <code>127.0.0.1:18473</code>. Leave out credentials, Vault labels, profile names, and URLs.</p>
+      <LocalModel open={open}/>
+      <p className="sub">Draft permissions sends only your request text to <code>127.0.0.1:18473</code>. You can also run your own trusted offline llama-server there. Leave out credentials, Vault labels, profile names, and URLs.</p>
       <form onSubmit={generate}>
         <label htmlFor="setup-draft-request"><span className="label">Permission request</span></label>
         <textarea id="setup-draft-request" value={text} rows={3} required spellCheck={false}

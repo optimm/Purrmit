@@ -117,30 +117,33 @@ func (m *desktopMenuLifecycle) close() {
 
 func (a *App) startVault(ctx context.Context) {
 	const cancel = "Cancel"
+	chooseFile := func(title string) (string, error) {
+		return runtime.OpenFileDialog(ctx, runtime.OpenDialogOptions{Title: title})
+	}
+	confirm := func(title, message, action string) (bool, error) {
+		selection, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
+			Type:          runtime.WarningDialog,
+			Title:         title,
+			Message:       message,
+			Buttons:       []string{cancel, action},
+			DefaultButton: cancel,
+			CancelButton:  cancel,
+		})
+		return selection == action, err
+	}
+	a.localModel.setDialogs(chooseFile, confirm)
 	a.vaultMu.Lock()
 	defer a.vaultMu.Unlock()
 	a.chooseMCPProject = func() (string, error) {
 		return runtime.OpenDirectoryDialog(ctx, runtime.OpenDialogOptions{Title: "Choose the Claude Code project"})
 	}
 	a.vault = &vaultActions{
-		chooseFile: func(title string) (string, error) {
-			return runtime.OpenFileDialog(ctx, runtime.OpenDialogOptions{Title: title})
-		},
-		confirm: func(title, message, action string) (bool, error) {
-			selection, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
-				Type:          runtime.WarningDialog,
-				Title:         title,
-				Message:       message,
-				Buttons:       []string{cancel, action},
-				DefaultButton: cancel,
-				CancelButton:  cancel,
-			})
-			return selection == action, err
-		},
-		readKey: readVaultKey,
-		add:     github.AddAppKey,
-		verify:  github.VerifyAppKey,
-		remove:  github.RemoveAppKey,
+		chooseFile: chooseFile,
+		confirm:    confirm,
+		readKey:    readVaultKey,
+		add:        github.AddAppKey,
+		verify:     github.VerifyAppKey,
+		remove:     github.RemoveAppKey,
 	}
 	a.credentials = &credentialActions{
 		store:         vault.Store{},

@@ -39,6 +39,14 @@ export type AgentPermissionDraft = {
   Cap: number;
   Minutes: number;
 };
+export type LocalModelStatus = {
+  State: 'idle' | 'downloading' | 'importing' | 'starting' | 'running' | 'stopping';
+  Present: boolean;
+  Bytes: number;
+  Total: number;
+  Error: string;
+};
+export type LocalModelAction = 'DownloadLocalModel' | 'ImportLocalModel' | 'StartLocalModel' | 'StopLocalModel';
 export const agentLabels: Record<Agent, string> = { codex: 'Codex CLI', claude: 'Claude Code' };
 export type APIMethod = 'GET' | 'HEAD';
 export type AgentProfile = {
@@ -103,6 +111,11 @@ declare global {
       ListAgentSessions: () => Promise<AgentSession[] | null>;
       RevokeAgentSession: (id: string) => Promise<void>;
       DraftAgentPermissions: (text: string) => Promise<AgentPermissionDraft>;
+      LocalModelStatus: () => Promise<LocalModelStatus>;
+      DownloadLocalModel: () => Promise<void>;
+      ImportLocalModel: () => Promise<void>;
+      StartLocalModel: () => Promise<void>;
+      StopLocalModel: () => Promise<void>;
       ListAgentProfiles: () => Promise<AgentProfile[] | null>;
       CreateAgentProfile: (profile: AgentProfile) => Promise<void>;
       CheckAgentProfile: (name: string) => Promise<'configured' | 'missing' | 'conflict'>;
@@ -137,6 +150,18 @@ export async function draftAgentPermissions(text: string): Promise<AgentPermissi
     throw new Error('The local draft is invalid.');
   }
   return draft;
+}
+
+export async function localModelStatus(): Promise<LocalModelStatus> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.LocalModelStatus) throw new Error('Local model controls require the native Purrmit window.');
+  return bridge.LocalModelStatus();
+}
+
+export async function runLocalModelAction(action: LocalModelAction): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.[action]) throw new Error('Local model controls require the native Purrmit window.');
+  await bridge[action]();
 }
 
 export async function listAgentProfiles(): Promise<AgentProfile[]> {

@@ -40,11 +40,16 @@ type App struct {
 
 	touchIDAvailable func() bool
 	chooseMCPProject func() (string, error)
+	localModel       localModelRuntime
 }
 
 func newApp(state string, defaultState bool) *App {
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &App{state: state, ctx: ctx, cancel: cancel, touchIDAvailable: agenthost.TouchIDAvailable}
+	a := &App{
+		state: state, ctx: ctx, cancel: cancel,
+		touchIDAvailable: agenthost.TouchIDAvailable,
+		localModel:       newLocalModelRuntime(),
+	}
 	if defaultState {
 		a.offline = filepath.Join(filepath.Dir(state), ".agent-security-desktop")
 	} else {
@@ -55,6 +60,7 @@ func newApp(state string, defaultState bool) *App {
 
 func (a *App) close() {
 	a.cancel()
+	a.localModel.waitForCleanup()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.owned != nil {

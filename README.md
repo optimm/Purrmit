@@ -249,7 +249,11 @@ In **Profiles → Set up an agent**, expand **Draft permissions with local AI** 
 - Let Codex read the GitLab username for 5 minutes with 3 attempts.
 - Let Claude verify the Cloudflare token for 5 minutes with 3 attempts.
 
-Start a trusted llama.cpp server yourself with a local GGUF. This example uses Qwen3.5-2B-Q4_K_M. [Local AI setup guide](benchmarks/local-ai/README.md)
+In the **Local model** panel, choose **Download from Hugging Face** to fetch Qwen3.5 2B Q4_K_M (1.28 GB), or choose **Import GGUF** to select the matching file from your Mac. Purrmit verifies the file and stores it in a private cache, typically `~/Library/Caches/Purrmit/models` on macOS. It verifies the cached file again when you start the model. If verification fails, download or import it again. [Pinned model file](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/blob/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf) · [Benchmark and checksum](benchmarks/local-ai/results/README.md)
+
+Install a trusted build of llama.cpp, for example with `brew install llama.cpp`. Choose **Start model** and confirm the trusted `llama-server` executable in the native prompt. If Purrmit cannot find it, select a trusted local copy. **Stop model** ends the process Purrmit started. Quitting Purrmit also stops that process. Hiding the window or closing the panel leaves it running.
+
+You can still start a trusted llama.cpp server yourself at the same loopback address. Purrmit leaves that server under your control. The panel reports the status of the server Purrmit manages. [Local AI setup guide](benchmarks/local-ai/README.md)
 
 ```sh
 llama-server -m /path/to/Qwen3.5-2B-Q4_K_M.gguf \
@@ -258,9 +262,9 @@ llama-server -m /path/to/Qwen3.5-2B-Q4_K_M.gguf \
   --cache-ram 0 --reasoning off --jinja
 ```
 
-Purrmit ships no model, starts no server, and has no cloud fallback. The manual wizard works without the server.
+Model downloads and server starts require explicit action. Purrmit ships without model weights or a server executable, and drafting uses the loopback server. The manual wizard works without the server.
 
-On **Draft permissions**, Purrmit sends only the written request to that local server. Keep credentials, Vault labels, profile names, and URLs out of the request. The server can see the text, so run a server you control and trust. Purrmit makes no background requests and does not persist request text.
+On **Draft permissions**, Purrmit sends only the written request to that local server. Keep credentials, Vault labels, profile names, and URLs out of the request. The server can see the text, so run a server you control and trust. Purrmit sends each request only when you select **Draft permissions** and does not persist request text.
 
 Purrmit independently parses the supported wording. A draft appears only if the model returns the same launcher, integration, attempt cap, and lifetime. Compare the proposed launcher, action, response field where applicable, and limits with your intent. The model can misunderstand or reject requests. Use the manual wizard for custom HTTPS endpoints or if drafting fails. **Use draft** prefills the integration and limits in the usual setup flow. Choose your own credential and profile name, review the Vault policy and Touch ID settings, then save and connect separately. Each MCP session still requires native approval.
 
