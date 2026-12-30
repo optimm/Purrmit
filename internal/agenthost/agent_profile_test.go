@@ -112,7 +112,7 @@ func TestManagedProfileRequiresMatchingLauncher(t *testing.T) {
 			handshake := strings.Replace(modelHandshake, `"name":"fixture"`, `"name":"`+profileAgent+`"`, 1)
 			var approvals, opens int
 			out := &modelOutput{}
-			err = serveAgentSession(context.Background(), grant, io.NopCloser(strings.NewReader(handshake+modelCall(2))), out, io.Discard,
+			err = serveAgentSession(context.Background(), grant, noCredentialPolicy, io.NopCloser(strings.NewReader(handshake+modelCall(2))), out, io.Discard,
 				func(context.Context, agentGrant) bool { approvals++; return true }, nil,
 				func(agentGrant) (actionReader, error) { opens++; return nil, nil })
 			if err != nil || approvals != 0 || opens != 0 || !strings.Contains(out.String(), "launcher_unverified") {
@@ -165,7 +165,7 @@ func TestAPIProfileSession(t *testing.T) {
 			in := io.NopCloser(strings.NewReader(handshake + calls))
 			out := &modelOutput{}
 			var audit bytes.Buffer
-			err = serveAgentSession(context.Background(), grant, in, out, &audit, func(_ context.Context, got agentGrant) bool {
+			err = serveAgentSession(context.Background(), grant, noCredentialPolicy, in, out, &audit, func(_ context.Context, got agentGrant) bool {
 				approvals++
 				prompt := got.approvalMessage()
 				for _, phrase := range []string{profile.Name, "Anthropic Claude Code (direct parent)", profile.Credential,
@@ -284,7 +284,7 @@ func TestProfileSessionRevalidatesLauncherAndScope(t *testing.T) {
 			var audit bytes.Buffer
 			handshake := strings.Replace(modelHandshake, `"name":"fixture"`, `"name":"codex"`, 1)
 			input := io.NopCloser(strings.NewReader(handshake + modelCall(2) + modelCall(3) + modelCall(4)))
-			err = serveAgentSession(context.Background(), grant, input, out, &audit, func(context.Context, agentGrant) bool {
+			err = serveAgentSession(context.Background(), grant, noCredentialPolicy, input, out, &audit, func(context.Context, agentGrant) bool {
 				approvals++
 				stage = "after approval"
 				return !tc.denyApproval
@@ -382,7 +382,7 @@ func TestManagedTouchIDApproval(t *testing.T) {
 			calls := strings.ReplaceAll(modelCall(2)+modelCall(3), agentprofile.ActionModelsList, current.Action)
 			out := &modelOutput{}
 			var audit bytes.Buffer
-			err = serveAgentSession(ctx, grant, io.NopCloser(strings.NewReader(modelHandshake+calls)), out, &audit, approve, authenticate, open)
+			err = serveAgentSession(ctx, grant, noCredentialPolicy, io.NopCloser(strings.NewReader(modelHandshake+calls)), out, &audit, approve, authenticate, open)
 			if err != nil || approvals != 1 || authentications != tc.wantAuthentications {
 				t.Fatalf("session error=%v, scope approvals=%d, Touch ID attempts=%d", err, approvals, authentications)
 			}

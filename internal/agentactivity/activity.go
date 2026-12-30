@@ -36,6 +36,7 @@ const (
 	ReasonLauncherUnverified  = "launcher_unverified"
 	ReasonProfileUnavailable  = "profile_unavailable"
 	ReasonProfileChanged      = "profile_changed"
+	ReasonPolicyDenied        = "policy_denied"
 	ReasonDisconnected        = "disconnected"
 	ReasonVaultUnavailable    = "vault_unavailable"
 	ReasonActivityUnavailable = "activity_unavailable"
@@ -120,7 +121,8 @@ func validScope(s Session) bool {
 
 func validDeniedReason(reason string) bool {
 	switch reason {
-	case ReasonUpstreamUnavailable, ReasonExpired, ReasonInterrupted, ReasonLauncherUnverified, ReasonProfileUnavailable, ReasonProfileChanged:
+	case ReasonUpstreamUnavailable, ReasonExpired, ReasonInterrupted, ReasonLauncherUnverified,
+		ReasonProfileUnavailable, ReasonProfileChanged, ReasonPolicyDenied:
 		return true
 	default:
 		return false
@@ -130,7 +132,7 @@ func validDeniedReason(reason string) bool {
 func validEndReason(reason string) bool {
 	switch reason {
 	case ReasonDisconnected, ReasonExpired, ReasonInterrupted, ReasonVaultUnavailable, ReasonLauncherUnverified,
-		ReasonProfileUnavailable, ReasonProfileChanged, ReasonActivityUnavailable:
+		ReasonProfileUnavailable, ReasonProfileChanged, ReasonPolicyDenied, ReasonActivityUnavailable:
 		return true
 	default:
 		return false

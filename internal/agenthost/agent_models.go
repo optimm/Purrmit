@@ -11,6 +11,7 @@ import (
 
 	"agent-security/internal/agentactivity"
 	"agent-security/internal/agentprofile"
+	"agent-security/internal/credentialpolicy"
 	"agent-security/internal/mcp"
 	"agent-security/internal/vault"
 )
@@ -89,6 +90,7 @@ type actionReader interface {
 type agentApproval func(context.Context, agentGrant) bool
 type touchIDAuthentication func(context.Context, string) bool
 type actionOpen func(agentGrant) (actionReader, error)
+type credentialPolicyLoad func(string) (*credentialpolicy.Policy, error)
 
 const touchIDTimeout = 30 * time.Second
 
@@ -101,7 +103,7 @@ func RunModels(ctx context.Context, args []string, out io.Writer) error {
 	return serveLocalAgent(ctx, grant, out)
 }
 
-func serveAgentSession(ctx context.Context, grant agentGrant, in io.ReadCloser, out io.WriteCloser, audit io.Writer, approve agentApproval, authenticate touchIDAuthentication, open actionOpen) error {
+func serveAgentSession(ctx context.Context, grant agentGrant, loadPolicy credentialPolicyLoad, in io.ReadCloser, out io.WriteCloser, audit io.Writer, approve agentApproval, authenticate touchIDAuthentication, open actionOpen) error {
 	serveCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	closeStreams := context.AfterFunc(serveCtx, func() {
@@ -109,7 +111,7 @@ func serveAgentSession(ctx context.Context, grant agentGrant, in io.ReadCloser, 
 		_ = out.Close()
 	})
 	defer closeStreams()
-	session := agentSession{grant: grant, audit: audit, approve: approve, authenticate: authenticate, open: open}
+	session := agentSession{grant: grant, loadPolicy: loadPolicy, audit: audit, approve: approve, authenticate: authenticate, open: open}
 	defer session.end()
 	handle := func() mcp.Result {
 		return session.call(serveCtx, stop)
@@ -131,6 +133,7 @@ func serveAgentSession(ctx context.Context, grant agentGrant, in io.ReadCloser, 
 
 type agentSession struct {
 	grant        agentGrant
+	loadPolicy   credentialPolicyLoad
 	audit        io.Writer
 	approve      agentApproval
 	authenticate touchIDAuthentication
@@ -221,7 +224,7 @@ func (s *agentSession) end() {
 	}
 	<-s.watchDone
 	switch reason {
-	case "expired", "interrupted", "vault_unavailable", "launcher_unverified", "profile_unavailable", "profile_changed", "activity_unavailable":
+	case "expired", "interrupted", "vault_unavailable", "launcher_unverified", "profile_unavailable", "profile_changed", "activity_unavailable", agentactivity.ReasonPolicyDenied:
 	default:
 		reason = "disconnected"
 	}
@@ -233,36 +236,36 @@ func (s *agentSession) call(ctx context.Context, stop context.CancelFunc) mcp.Re
 		return s.deny(s.closedFor)
 	}
 	if s.grantCtx == nil {
-		if !s.profileCurrent() {
+		if !s.accessCurrent(true) {
 			return s.deny(s.closedFor)
 		}
 		if !s.approve(ctx, s.grant) || ctx.Err() != nil {
 			s.closedFor = "approval_denied"
 			return s.deny(s.closedFor)
 		}
+		if !s.accessCurrent(s.grant.requiresTouchID()) {
+			return s.deny(s.closedFor)
+		}
 		if s.grant.requiresTouchID() {
-			if !s.profileCurrent() {
-				return s.deny(s.closedFor)
-			}
 			if !s.confirmTouchID(ctx) {
 				s.closedFor = "approval_denied"
 				return s.deny(s.closedFor)
 			}
-			if !s.profileCurrent() {
+			if !s.accessCurrent(true) {
 				return s.deny(s.closedFor)
 			}
 		}
 		if err := s.start(ctx, stop); err != nil {
 			return s.deny(activityReason(err))
 		}
-		if !s.profileCurrent() {
-			return s.deny(s.closedFor)
-		}
 		if s.grantCtx.Err() != nil {
 			return s.deny(s.cancellationReason())
 		}
 		if err := agentactivity.Check(s.id); err != nil {
 			return s.deny(activityReason(err))
+		}
+		if !s.accessCurrent(true) {
+			return s.deny(s.closedFor)
 		}
 		s.log("approved", "")
 		s.reader = openActionReader(s.grantCtx, s.grant, s.open)
@@ -274,7 +277,7 @@ func (s *agentSession) call(ctx context.Context, stop context.CancelFunc) mcp.Re
 			return s.deny(s.closedFor)
 		}
 	}
-	if !s.profileCurrent() {
+	if !s.accessCurrent(true) {
 		return s.deny(s.closedFor)
 	}
 	if s.grantCtx.Err() != nil {
@@ -286,13 +289,12 @@ func (s *agentSession) call(ctx context.Context, stop context.CancelFunc) mcp.Re
 	s.attempts++
 	var data []string
 	var err error
-	if s.grantCtx.Err() == nil {
+	if s.grantCtx.Err() == nil && s.accessCurrent(false) {
 		data, err = s.reader.Read(s.grantCtx)
+		_, isAPI := s.grant.apiProfile()
+		s.accessCurrent(isAPI)
 	}
-	reason := ""
-	if _, isAPI := s.grant.apiProfile(); isAPI && !s.profileCurrent() {
-		reason = s.closedFor
-	}
+	reason := s.closedFor
 	if s.grantCtx.Err() != nil {
 		reason = s.cancellationReason()
 	} else if reason == "" && err != nil {
@@ -326,8 +328,16 @@ func (s *agentSession) confirmTouchID(ctx context.Context) bool {
 		s.authenticate(ctx, s.grant.profile.snapshot.Name) && ctx.Err() == nil && time.Now().Before(deadline)
 }
 
-func (s *agentSession) profileCurrent() bool {
-	if s.grant.profile == nil {
+// A configured policy also requires a current managed profile at checkpoints
+// where an ungoverned grant does not normally reverify its profile.
+func (s *agentSession) accessCurrent(checkProfile bool) bool {
+	policy, err := s.loadPolicy(s.grant.name)
+	if err != nil || (policy != nil && !s.grant.matchesPolicy(policy)) {
+		s.closedFor = agentactivity.ReasonPolicyDenied
+		s.closeReader()
+		return false
+	}
+	if s.grant.profile == nil || (!checkProfile && policy == nil) {
 		return true
 	}
 	if reason := s.grant.profile.denial(); reason != "" {
@@ -336,6 +346,27 @@ func (s *agentSession) profileCurrent() bool {
 		return false
 	}
 	return true
+}
+
+func (grant agentGrant) matchesPolicy(policy *credentialpolicy.Policy) bool {
+	if grant.profile == nil || policy.Credential != grant.name {
+		return false
+	}
+	profile := grant.profile.snapshot
+	switch policy.Agent {
+	case agentprofile.AgentCodex, agentprofile.AgentClaude:
+		if policy.Agent != profile.Agent {
+			return false
+		}
+	case credentialpolicy.AgentEither:
+		if profile.Agent != agentprofile.AgentCodex && profile.Agent != agentprofile.AgentClaude {
+			return false
+		}
+	default:
+		return false
+	}
+	return policy.Action == profile.Action && grant.cap <= policy.Cap && grant.duration <= time.Duration(policy.Minutes)*time.Minute &&
+		(!policy.RequireTouchID || profile.RequireTouchID)
 }
 
 func (s *agentSession) cancellationReason() string {

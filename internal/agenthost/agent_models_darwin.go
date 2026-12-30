@@ -61,6 +61,7 @@ import (
 	"time"
 	"unsafe"
 
+	"agent-security/internal/credentialpolicy"
 	"agent-security/internal/vault"
 	"golang.org/x/sys/unix"
 )
@@ -114,7 +115,7 @@ func serveLocalAgent(ctx context.Context, grant agentGrant, out io.Writer) error
 		return errors.New("agent requires writable stderr for audit")
 	}
 	defer restoreStderr()
-	return serveAgentSession(ctx, grant, in, stdout, modelAuditFD(stderr), requestAgentApproval, requestTouchID, openApprovedReader)
+	return serveAgentSession(ctx, grant, credentialpolicy.Load, in, stdout, modelAuditFD(stderr), requestAgentApproval, requestTouchID, openApprovedReader)
 }
 
 func openApprovedReader(grant agentGrant) (actionReader, error) {

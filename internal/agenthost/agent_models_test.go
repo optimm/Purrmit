@@ -100,7 +100,7 @@ func TestModelSessionDecisions(t *testing.T) {
 			out := &modelOutput{}
 			grant := agentGrant{name: "dedicated", cap: 1, duration: 5 * time.Second}
 			input := io.NopCloser(strings.NewReader(modelHandshake + tc.calls))
-			err := serveAgentSession(context.Background(), grant, input, out, &audit,
+			err := serveAgentSession(context.Background(), grant, noCredentialPolicy, input, out, &audit,
 				func(_ context.Context, got agentGrant) bool {
 					approvals++
 					if got != grant {
@@ -167,7 +167,7 @@ func TestModelSessionExpiryAndInterrupt(t *testing.T) {
 				duration = 5 * time.Second
 			}
 			go func() {
-				done <- serveAgentSession(ctx, agentGrant{name: "key", cap: 2, duration: duration}, input, output, &audit,
+				done <- serveAgentSession(ctx, agentGrant{name: "key", cap: 2, duration: duration}, noCredentialPolicy, input, output, &audit,
 					func(context.Context, agentGrant) bool { return true }, nil, func(agentGrant) (actionReader, error) {
 						return actionReaderFixture{
 							list: func(callCtx context.Context) ([]string, error) {
@@ -246,7 +246,7 @@ func TestModelSessionExpiryIncludesOpeningVault(t *testing.T) {
 	done := make(chan error, 1)
 	var audit bytes.Buffer
 	go func() {
-		done <- serveAgentSession(context.Background(), agentGrant{name: "key", cap: 1, duration: 200 * time.Millisecond},
+		done <- serveAgentSession(context.Background(), agentGrant{name: "key", cap: 1, duration: 200 * time.Millisecond}, noCredentialPolicy,
 			io.NopCloser(strings.NewReader(modelHandshake+modelCall(2))), &modelOutput{}, &audit,
 			func(context.Context, agentGrant) bool { return true }, nil, func(agentGrant) (actionReader, error) {
 				close(opening)
@@ -306,7 +306,7 @@ func TestModelSessionRevocationAndStorageLoss(t *testing.T) {
 			release := make(chan struct{})
 			done := make(chan error, 1)
 			go func() {
-				done <- serveAgentSession(ctx, agentGrant{name: "dedicated", cap: 2, duration: 5 * time.Second}, input, output, io.Discard,
+				done <- serveAgentSession(ctx, agentGrant{name: "dedicated", cap: 2, duration: 5 * time.Second}, noCredentialPolicy, input, output, io.Discard,
 					func(context.Context, agentGrant) bool { return true }, nil, func(agentGrant) (actionReader, error) {
 						return actionReaderFixture{
 							list: func(callCtx context.Context) ([]string, error) {
@@ -403,7 +403,7 @@ func TestModelSessionActivityUnavailableBeforeVault(t *testing.T) {
 	opened := false
 	out := &modelOutput{}
 	input := io.NopCloser(strings.NewReader(modelHandshake + modelCall(2)))
-	err := serveAgentSession(context.Background(), agentGrant{name: "dedicated", cap: 2, duration: time.Second}, input, out, io.Discard,
+	err := serveAgentSession(context.Background(), agentGrant{name: "dedicated", cap: 2, duration: time.Second}, noCredentialPolicy, input, out, io.Discard,
 		func(context.Context, agentGrant) bool { return true }, nil, func(agentGrant) (actionReader, error) {
 			opened = true
 			return nil, errors.New("unexpected vault access")
