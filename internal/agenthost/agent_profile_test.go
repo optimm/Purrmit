@@ -113,7 +113,7 @@ func TestManagedProfileRequiresMatchingLauncher(t *testing.T) {
 			var approvals, opens int
 			out := &modelOutput{}
 			err = serveAgentSession(context.Background(), grant, io.NopCloser(strings.NewReader(handshake+modelCall(2))), out, io.Discard,
-				func(context.Context, agentGrant) bool { approvals++; return true },
+				func(context.Context, agentGrant) bool { approvals++; return true }, nil,
 				func(agentGrant) (actionReader, error) { opens++; return nil, nil })
 			if err != nil || approvals != 0 || opens != 0 || !strings.Contains(out.String(), "launcher_unverified") {
 				t.Fatalf("changed launcher was not rejected before approval: err=%v, approvals=%d, opens=%d, output=%s", err, approvals, opens, out)
@@ -178,7 +178,7 @@ func TestAPIProfileSession(t *testing.T) {
 					current.Endpoint = "https://api.example.com/v2/status"
 				}
 				return tc.name != "cancelled"
-			}, func(got agentGrant) (actionReader, error) {
+			}, nil, func(got agentGrant) (actionReader, error) {
 				opens++
 				if got != grant || approvals != 1 {
 					t.Errorf("credential opened without the approved profile")
@@ -288,7 +288,7 @@ func TestProfileSessionRevalidatesLauncherAndScope(t *testing.T) {
 				approvals++
 				stage = "after approval"
 				return !tc.denyApproval
-			}, func(got agentGrant) (actionReader, error) {
+			}, nil, func(got agentGrant) (actionReader, error) {
 				opens++
 				stage = "after open"
 				if got.name != profile.Credential {
@@ -310,5 +310,108 @@ func TestProfileSessionRevalidatesLauncherAndScope(t *testing.T) {
 				t.Errorf("expected %q, got output %s and audit %s", tc.wantReason, out, &audit)
 			}
 		})
+	}
+}
+
+func TestManagedTouchIDApproval(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, wantDenial string
+		api                    bool
+		wantAuthentications    int
+	}{
+		{name: "models with Touch ID", wantAuthentications: 1},
+		{name: "API with Touch ID", api: true, wantAuthentications: 1},
+		{name: "legacy profile", mode: "legacy"},
+		{name: "scope rejected", mode: "scope rejected", wantDenial: "approval_denied"},
+		{name: "unavailable", mode: "unavailable", wantDenial: "approval_denied"},
+		{name: "authentication rejected", mode: "rejected", wantDenial: "approval_denied", wantAuthentications: 1},
+		{name: "authentication interrupted", mode: "interrupted", wantDenial: "approval_denied", wantAuthentications: 1},
+		{name: "profile changed during authentication", mode: "changed", wantDenial: "profile_changed", wantAuthentications: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			current := agentprofile.Profile{Name: "pilot", Agent: agentprofile.AgentCodex, Credential: "dedicated",
+				Action: agentprofile.ActionModelsList, Cap: 2, Minutes: 5, RequireTouchID: tc.mode != "legacy"}
+			if tc.api {
+				current.Agent, current.Action = agentprofile.AgentClaude, agentprofile.ActionAPIRead
+				current.Method, current.Endpoint = "GET", "https://api.example.com/v1/status"
+			}
+			grant, err := loadProfileGrant([]string{current.Name},
+				func(string) (agentprofile.Profile, error) { return current, nil },
+				func(agent string) bool { return agent == current.Agent })
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			var approvals, authentications, opens, reads int
+			approve := func(_ context.Context, grant agentGrant) bool {
+				approvals++
+				if strings.Contains(grant.approvalMessage(), "Touch ID is required") != current.RequireTouchID {
+					t.Error("native scope prompt did not reflect the Touch ID setting")
+				}
+				return tc.mode != "scope rejected"
+			}
+			authenticate := func(ctx context.Context, name string) bool {
+				authentications++
+				deadline, bounded := ctx.Deadline()
+				if name != current.Name || approvals != 1 || opens != 0 || !bounded || time.Until(deadline) > 30*time.Second {
+					t.Error("Touch ID did not follow the approved scope with the expected profile and deadline")
+				}
+				if sessions, err := agentactivity.List(); err != nil || len(sessions) != 0 {
+					t.Errorf("session started before Touch ID completed: %+v, %v", sessions, err)
+				}
+				switch tc.mode {
+				case "interrupted":
+					stop()
+				case "changed":
+					current.RequireTouchID = false
+				}
+				return tc.mode != "rejected"
+			}
+			if tc.mode == "unavailable" {
+				authenticate = nil
+			}
+			open := func(agentGrant) (actionReader, error) {
+				opens++
+				return actionReaderFixture{
+					list:  func(context.Context) ([]string, error) { reads++; return []string{"200"}, nil },
+					close: func() {},
+				}, nil
+			}
+			calls := strings.ReplaceAll(modelCall(2)+modelCall(3), agentprofile.ActionModelsList, current.Action)
+			out := &modelOutput{}
+			var audit bytes.Buffer
+			err = serveAgentSession(ctx, grant, io.NopCloser(strings.NewReader(modelHandshake+calls)), out, &audit, approve, authenticate, open)
+			if err != nil || approvals != 1 || authentications != tc.wantAuthentications {
+				t.Fatalf("session error=%v, scope approvals=%d, Touch ID attempts=%d", err, approvals, authentications)
+			}
+			sessions, err := agentactivity.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantDenial == "" {
+				if opens != 1 || reads != 2 || len(sessions) != 1 || strings.Count(out.String(), `"decision":"allowed"`) != 2 {
+					t.Fatalf("approved session opened=%d, read=%d, sessions=%d, response=%s", opens, reads, len(sessions), out)
+				}
+			} else if opens != 0 || reads != 0 || len(sessions) != 0 || !strings.Contains(audit.String(), "reason="+tc.wantDenial) {
+				t.Fatalf("denied session opened=%d, read=%d, sessions=%d, audit=%s", opens, reads, len(sessions), &audit)
+			}
+		})
+	}
+}
+
+func TestTouchIDRejectsSuccessAfterDeadline(t *testing.T) {
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer stop()
+	session := agentSession{
+		grant: agentGrant{profile: &verifiedProfile{snapshot: agentprofile.Profile{Name: "pilot", RequireTouchID: true}}},
+		authenticate: func(ctx context.Context, _ string) bool {
+			<-ctx.Done()
+			return true
+		},
+	}
+	if session.confirmTouchID(ctx) {
+		t.Fatal("accepted a successful result after the authentication deadline")
 	}
 }

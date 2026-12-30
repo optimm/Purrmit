@@ -35,7 +35,7 @@ export type Agent = 'codex' | 'claude';
 export const agentLabels: Record<Agent, string> = { codex: 'Codex CLI', claude: 'Claude Code' };
 export type APIMethod = 'GET' | 'HEAD';
 export type AgentProfile = {
-  Name: string; Agent: Agent; Credential: string; Cap: number; Minutes: number;
+  Name: string; Agent: Agent; Credential: string; Cap: number; Minutes: number; RequireTouchID?: boolean;
 } & (
   | { Action: 'openai.models.list' }
   | { Action: 'api.read'; Method: APIMethod; Endpoint: string; Field?: string }
@@ -79,6 +79,7 @@ declare global {
     go?: { main?: { App?: Bridge & Record<KeyOperation, (id: string) => Promise<void>> & {
       ListCredentials: () => Promise<string[]>;
       AgentExecutable: () => Promise<string>;
+      TouchIDAvailable: () => Promise<boolean>;
       AddAPICredential: (name: string, method: APIMethod, endpoint: string) => Promise<void>;
       AddCredential: (name: string) => Promise<void>;
       RemoveCredential: (name: string) => Promise<void>;
@@ -109,6 +110,10 @@ export async function listAgentProfiles(): Promise<AgentProfile[]> {
   const bridge = window.go?.main?.App;
   if (!bridge?.ListAgentProfiles) throw new Error('Open Purrmit in its native desktop window.');
   return (await bridge.ListAgentProfiles()) ?? [];
+}
+
+export async function touchIDAvailable(): Promise<boolean> {
+  return (await window.go?.main?.App?.TouchIDAvailable?.()) === true;
 }
 
 export async function createAgentProfile(profile: AgentProfile): Promise<void> {

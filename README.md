@@ -203,6 +203,10 @@ The snippet uses the absolute path to the running desktop executable and the arg
 
 Purrmit checks that the selected signed native launcher is its direct parent. Use the native Claude Code executable for Claude Code profiles. Configure the client to launch Purrmit directly. Individual agents, projects, and conversations share the selected launcher identity. The profile fixes the credential, action, cap, and lifetime, and the first tool call in each MCP session requires native approval.
 
+To add biometric approval to a new managed profile, turn on **Require Touch ID** before saving. It is off by default. If the option is unavailable, enroll a fingerprint in **System Settings → Touch ID & Password** on a supported Mac, then refresh **Profiles**. The saved profile shows a **Touch ID required** badge.
+
+The requirement applies to the selected managed Claude Code or Codex CLI profile when Purrmit runs through either the desktop executable or `bin/purrmit`. On the first tool call of each MCP session, Purrmit asks for native approval, then requires a fresh Touch ID check within 30 seconds. Passwords and other fallback methods cannot satisfy this check. If Touch ID is unavailable, canceled, times out, or fails, Purrmit denies the session before dispatch. The setting is per profile. Existing profiles, manual `agent models` sessions, and GitHub approvals keep their current approval behavior.
+
 Purrmit rechecks the launcher and saved profile before dispatch. Removing a profile through the desktop’s native confirmation stops later dispatches. Requests already in flight can still complete. The profile applies to the `agent profile NAME` invocation. The manual `agent models` command has its own approval flow.
 
 ### Read a custom HTTPS API using a saved profile

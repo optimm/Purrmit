@@ -17,15 +17,16 @@ const (
 
 // Profile names a credential and bounds one supported agent action.
 type Profile struct {
-	Name       string
-	Agent      string
-	Credential string
-	Action     string
-	Cap        int
-	Minutes    int
-	Method     string `json:"Method,omitempty"`
-	Endpoint   string `json:"Endpoint,omitempty"`
-	Field      string `json:"Field,omitempty"`
+	Name           string
+	Agent          string
+	Credential     string
+	Action         string
+	Cap            int
+	Minutes        int
+	Method         string `json:"Method,omitempty"`
+	Endpoint       string `json:"Endpoint,omitempty"`
+	Field          string `json:"Field,omitempty"`
+	RequireTouchID bool   `json:",omitempty"`
 
 	// The generation changes every time the name is created.
 	generation [16]byte

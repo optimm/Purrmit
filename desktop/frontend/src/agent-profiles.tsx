@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { agentExecutable, agentLabels, createAgentProfile, deleteAgentProfile, errorText, listAgentProfiles, listCredentials, localNamePattern, type AgentProfile, type Agent, type APIMethod } from './control';
+import { agentExecutable, agentLabels, createAgentProfile, deleteAgentProfile, errorText, listAgentProfiles, listCredentials, localNamePattern, touchIDAvailable, type AgentProfile, type Agent, type APIMethod } from './control';
 import { validEndpoint, endpointHint } from './api-endpoint';
-import { Card, Icon } from './ui';
+import { Badge, Card, Icon } from './ui';
 
 const fieldPattern = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
@@ -24,6 +24,8 @@ export function AgentProfiles() {
   const [field, setField] = useState('');
   const [cap, setCap] = useState('3');
   const [minutes, setMinutes] = useState('5');
+  const [requireTouchID, setRequireTouchID] = useState(false);
+  const [hasTouchID, setHasTouchID] = useState(false);
   const pending = useRef(false);
   const duplicate = profiles?.some(profile => profile.Name === name);
   const integerInRange = (value: string, max: number) =>
@@ -33,7 +35,7 @@ export function AgentProfiles() {
   const endpointValid = validEndpoint(endpoint);
   const fieldValid = field === '' || fieldPattern.test(field);
   const valid = canCreate && localNamePattern.test(name) && !duplicate && credentials.includes(credential)
-    && integerInRange(cap, 10) && integerInRange(minutes, 15)
+    && (!requireTouchID || hasTouchID) && integerInRange(cap, 10) && integerInRange(minutes, 15)
     && (!customAPI || (endpointValid && (method === 'HEAD' || fieldValid)));
 
   const loadProfiles = useCallback(async () => {
@@ -57,6 +59,7 @@ export function AgentProfiles() {
     try {
       await Promise.all([
         loadProfiles(),
+        touchIDAvailable().then(setHasTouchID, () => setHasTouchID(false)),
         listCredentials().then(setCredentials, error => setCredentialError(errorText(error))),
         agentExecutable().then(setExecutable, error => {
           setExecutable('');
@@ -81,6 +84,7 @@ export function AgentProfiles() {
     setField('');
     setCap('3');
     setMinutes('5');
+    setRequireTouchID(false);
     setFeedback(null);
     setCreating(true);
   }
@@ -92,7 +96,7 @@ export function AgentProfiles() {
     setBusy('save');
     setFeedback(null);
     try {
-      const limits = { Name: name, Agent: agent, Credential: credential, Cap: Number(cap), Minutes: Number(minutes) };
+      const limits = { Name: name, Agent: agent, Credential: credential, Cap: Number(cap), Minutes: Number(minutes), RequireTouchID: requireTouchID };
       await createAgentProfile(customAPI
         ? { ...limits, Action: 'api.read', Method: method, Endpoint: endpoint, ...(method === 'GET' && field ? { Field: field } : {}) }
         : { ...limits, Action: 'openai.models.list' });
@@ -203,6 +207,17 @@ export function AgentProfiles() {
             <small className="field-hint" id="agent-profile-field-hint">Start with a letter or underscore. Use up to 64 letters, digits or underscores. Leave blank to return only the HTTP status.</small>
           </label>}
         </div>}
+        <div className="check-list">
+          <label className="check">
+            <input type="checkbox" checked={requireTouchID} disabled={!hasTouchID && !requireTouchID}
+              onChange={event => setRequireTouchID(event.target.checked)} aria-describedby="agent-profile-touch-id-hint"/>
+            <span><strong>Require Touch ID</strong>
+              <small id="agent-profile-touch-id-hint">{hasTouchID
+                ? 'Ask for Touch ID after native approval on the first tool call in each session.'
+                : 'Touch ID is unavailable. On a supported Mac, enroll a fingerprint in System Settings, then refresh.'}</small>
+            </span>
+          </label>
+        </div>
         <div className="actions"><span className="spacer"/>
           <button className="btn" type="button" onClick={() => setCreating(false)}>Cancel</button>
           <button className="btn primary" type="submit" disabled={!valid}>{busy === 'save' ? 'Saving…' : 'Save agent profile'}</button>
@@ -221,7 +236,7 @@ export function AgentProfiles() {
       {!!profiles?.length && <ul className="agent-profile-list">
         {profiles.map(profile => <li className="profile-row" key={profile.Name}>
           <div className="profile-row-main">
-            <div><strong>{profile.Name}</strong>
+            <div><strong>{profile.Name}</strong> {profile.RequireTouchID && <Badge>Touch ID required</Badge>}
               <p className="small">{agentLabels[profile.Agent]} · {profile.Credential} · Up to {profile.Minutes} min · {profile.Cap} upstream {profile.Cap === 1 ? 'attempt' : 'attempts'}</p>
               <p className="small">{profile.Action === 'api.read'
                 ? <><code>{profile.Method} {profile.Endpoint}</code> · {profile.Field ? <>Field <code>{profile.Field}</code></> : 'Status only'}</>

@@ -99,7 +99,7 @@ func TestLegacyProfileBytesAndAPIRoundTrip(t *testing.T) {
 		t.Fatalf("legacy canonical bytes changed: %s, %v", canonical, err)
 	}
 	api := Profile{Name: "api", Agent: AgentClaude, Credential: "key_1", Action: ActionAPIRead, Cap: 2, Minutes: 5,
-		Method: "GET", Endpoint: "https://api.example.com/v1/status", Field: "service_state"}
+		Method: "GET", Endpoint: "https://api.example.com/v1/status", Field: "service_state", RequireTouchID: true}
 	if err := Create(api); err != nil {
 		t.Fatal(err)
 	}
@@ -117,11 +117,17 @@ func TestLegacyProfileBytesAndAPIRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(apiPath, []byte(strings.Replace(string(data), `"Method":`, `"method":`, 1)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(api.Name); err != ErrUnavailable {
-		t.Fatalf("accepted noncanonical API schema: %v", err)
+	for _, replacement := range [][2]string{
+		{`"Method":`, `"method":`},
+		{`"RequireTouchID":true`, `"requireTouchID":true`},
+		{`"RequireTouchID":true`, `"RequireTouchID":false`},
+	} {
+		if err := os.WriteFile(apiPath, []byte(strings.Replace(string(data), replacement[0], replacement[1], 1)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(api.Name); err != ErrUnavailable {
+			t.Fatalf("accepted noncanonical API schema with %s: %v", replacement[1], err)
+		}
 	}
 }
 

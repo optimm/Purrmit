@@ -33,7 +33,7 @@ func TestModelSessionExpiresOnIdleOSPipe(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- serveAgentSession(context.Background(), agentGrant{name: "key", cap: 2, duration: 200 * time.Millisecond},
-			stdin, &modelOutput{}, io.Discard, func(context.Context, agentGrant) bool { return true }, func(agentGrant) (actionReader, error) {
+			stdin, &modelOutput{}, io.Discard, func(context.Context, agentGrant) bool { return true }, nil, func(agentGrant) (actionReader, error) {
 				return actionReaderFixture{
 					list: func(context.Context) ([]string, error) {
 						close(started)

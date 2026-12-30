@@ -50,20 +50,28 @@ func parseModelGrant(args []string) (agentGrant, error) {
 }
 
 func (grant agentGrant) approvalMessage() string {
+	var requirement string
+	if grant.requiresTouchID() {
+		requirement = "Touch ID is required after you select Allow.\n\n"
+	}
 	if profile, ok := grant.apiProfile(); ok {
 		projection := "The connected stdio client will receive the HTTP status code."
 		if profile.Field != "" {
 			projection = fmt.Sprintf("The connected stdio client will receive the HTTP status code and, on success, the scalar value of JSON field %q.", profile.Field)
 		}
-		return fmt.Sprintf("Agent profile: %s\nVerified launcher: %s (direct parent)\nKeychain vault name: %s\n\nAllow api.read up to %d time(s) within %s.\n%s %s\n\n%s\n\nPurrmit will send this key to the server at the displayed URL.",
+		return requirement + fmt.Sprintf("Agent profile: %s\nVerified launcher: %s (direct parent)\nKeychain vault name: %s\n\nAllow api.read up to %d time(s) within %s.\n%s %s\n\n%s\n\nPurrmit will send this key to the server at the displayed URL.",
 			profile.Name, grant.profile.launcherLabel(), grant.name, grant.cap, grant.duration, profile.Method, profile.Endpoint, projection)
 	}
 	message := fmt.Sprintf("Keychain vault name: %s\n\nAllow openai.models.list (GET https://api.openai.com/v1/models) up to %d time(s) within %s.\n\nPurrmit will send this key to OpenAI. Select only a dedicated OpenAI key.", grant.name, grant.cap, grant.duration)
 	if grant.profile != nil {
-		return fmt.Sprintf("Agent profile: %s\nVerified launcher: %s (direct parent)\n\n%s\n\nThe connected stdio client will receive OpenAI model IDs.",
+		return requirement + fmt.Sprintf("Agent profile: %s\nVerified launcher: %s (direct parent)\n\n%s\n\nThe connected stdio client will receive OpenAI model IDs.",
 			grant.profile.snapshot.Name, grant.profile.launcherLabel(), message)
 	}
 	return message + "\n\nThe connected stdio client will receive OpenAI model IDs. The client's identity is unverified."
+}
+
+func (grant agentGrant) requiresTouchID() bool {
+	return grant.profile != nil && grant.profile.snapshot.RequireTouchID
 }
 
 func (grant agentGrant) apiProfile() (agentprofile.Profile, bool) {
@@ -79,7 +87,10 @@ type actionReader interface {
 }
 
 type agentApproval func(context.Context, agentGrant) bool
+type touchIDAuthentication func(context.Context, string) bool
 type actionOpen func(agentGrant) (actionReader, error)
+
+const touchIDTimeout = 30 * time.Second
 
 // RunModels serves a manually scoped model-list session over stdio.
 func RunModels(ctx context.Context, args []string, out io.Writer) error {
@@ -90,7 +101,7 @@ func RunModels(ctx context.Context, args []string, out io.Writer) error {
 	return serveLocalAgent(ctx, grant, out)
 }
 
-func serveAgentSession(ctx context.Context, grant agentGrant, in io.ReadCloser, out io.WriteCloser, audit io.Writer, approve agentApproval, open actionOpen) error {
+func serveAgentSession(ctx context.Context, grant agentGrant, in io.ReadCloser, out io.WriteCloser, audit io.Writer, approve agentApproval, authenticate touchIDAuthentication, open actionOpen) error {
 	serveCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	closeStreams := context.AfterFunc(serveCtx, func() {
@@ -98,7 +109,7 @@ func serveAgentSession(ctx context.Context, grant agentGrant, in io.ReadCloser, 
 		_ = out.Close()
 	})
 	defer closeStreams()
-	session := agentSession{grant: grant, audit: audit, approve: approve, open: open}
+	session := agentSession{grant: grant, audit: audit, approve: approve, authenticate: authenticate, open: open}
 	defer session.end()
 	handle := func() mcp.Result {
 		return session.call(serveCtx, stop)
@@ -122,6 +133,7 @@ type agentSession struct {
 	grant        agentGrant
 	audit        io.Writer
 	approve      agentApproval
+	authenticate touchIDAuthentication
 	open         actionOpen
 	grantCtx     context.Context
 	stopGrant    context.CancelCauseFunc
@@ -142,6 +154,9 @@ func (s *agentSession) closeReader() {
 }
 
 func (s *agentSession) start(ctx context.Context, stop context.CancelFunc) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	deadline := time.Now().Add(s.grant.duration)
 	expiryCtx, stopDeadline := context.WithDeadlineCause(ctx, deadline, agentactivity.ErrExpired)
 	s.stopDeadline = stopDeadline
@@ -225,6 +240,18 @@ func (s *agentSession) call(ctx context.Context, stop context.CancelFunc) mcp.Re
 			s.closedFor = "approval_denied"
 			return s.deny(s.closedFor)
 		}
+		if s.grant.requiresTouchID() {
+			if !s.profileCurrent() {
+				return s.deny(s.closedFor)
+			}
+			if !s.confirmTouchID(ctx) {
+				s.closedFor = "approval_denied"
+				return s.deny(s.closedFor)
+			}
+			if !s.profileCurrent() {
+				return s.deny(s.closedFor)
+			}
+		}
 		if err := s.start(ctx, stop); err != nil {
 			return s.deny(activityReason(err))
 		}
@@ -289,6 +316,14 @@ func (s *agentSession) call(ctx context.Context, stop context.CancelFunc) mcp.Re
 	}
 	s.log("allowed", "")
 	return mcp.Result{Decision: "allowed", Data: data}
+}
+
+func (s *agentSession) confirmTouchID(ctx context.Context) bool {
+	ctx, stop := context.WithTimeout(ctx, touchIDTimeout)
+	defer stop()
+	deadline, _ := ctx.Deadline()
+	return s.authenticate != nil && ctx.Err() == nil &&
+		s.authenticate(ctx, s.grant.profile.snapshot.Name) && ctx.Err() == nil && time.Now().Before(deadline)
 }
 
 func (s *agentSession) profileCurrent() bool {

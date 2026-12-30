@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"agent-security/internal/agenthost"
 	"agent-security/internal/control"
 	"agent-security/internal/transport"
 )
@@ -35,11 +36,13 @@ type App struct {
 	vaultMu     sync.Mutex
 	vault       *vaultActions
 	credentials *credentialActions
+
+	touchIDAvailable func() bool
 }
 
 func newApp(state string, defaultState bool) *App {
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &App{state: state, ctx: ctx, cancel: cancel}
+	a := &App{state: state, ctx: ctx, cancel: cancel, touchIDAvailable: agenthost.TouchIDAvailable}
 	if defaultState {
 		a.offline = filepath.Join(filepath.Dir(state), ".agent-security-desktop")
 	} else {

@@ -107,7 +107,7 @@ func TestModelSessionDecisions(t *testing.T) {
 						t.Errorf("prompt received %+v, want %+v", got, grant)
 					}
 					return tc.approved
-				}, func(got agentGrant) (actionReader, error) {
+				}, nil, func(got agentGrant) (actionReader, error) {
 					opens++
 					if got != grant || approvals != 1 || !tc.approved {
 						t.Errorf("unexpected open of %q after %d approvals", got.name, approvals)
@@ -168,7 +168,7 @@ func TestModelSessionExpiryAndInterrupt(t *testing.T) {
 			}
 			go func() {
 				done <- serveAgentSession(ctx, agentGrant{name: "key", cap: 2, duration: duration}, input, output, &audit,
-					func(context.Context, agentGrant) bool { return true }, func(agentGrant) (actionReader, error) {
+					func(context.Context, agentGrant) bool { return true }, nil, func(agentGrant) (actionReader, error) {
 						return actionReaderFixture{
 							list: func(callCtx context.Context) ([]string, error) {
 								close(started)
@@ -248,7 +248,7 @@ func TestModelSessionExpiryIncludesOpeningVault(t *testing.T) {
 	go func() {
 		done <- serveAgentSession(context.Background(), agentGrant{name: "key", cap: 1, duration: 200 * time.Millisecond},
 			io.NopCloser(strings.NewReader(modelHandshake+modelCall(2))), &modelOutput{}, &audit,
-			func(context.Context, agentGrant) bool { return true }, func(agentGrant) (actionReader, error) {
+			func(context.Context, agentGrant) bool { return true }, nil, func(agentGrant) (actionReader, error) {
 				close(opening)
 				<-release
 				return actionReaderFixture{
@@ -307,7 +307,7 @@ func TestModelSessionRevocationAndStorageLoss(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				done <- serveAgentSession(ctx, agentGrant{name: "dedicated", cap: 2, duration: 5 * time.Second}, input, output, io.Discard,
-					func(context.Context, agentGrant) bool { return true }, func(agentGrant) (actionReader, error) {
+					func(context.Context, agentGrant) bool { return true }, nil, func(agentGrant) (actionReader, error) {
 						return actionReaderFixture{
 							list: func(callCtx context.Context) ([]string, error) {
 								close(started)
@@ -404,7 +404,7 @@ func TestModelSessionActivityUnavailableBeforeVault(t *testing.T) {
 	out := &modelOutput{}
 	input := io.NopCloser(strings.NewReader(modelHandshake + modelCall(2)))
 	err := serveAgentSession(context.Background(), agentGrant{name: "dedicated", cap: 2, duration: time.Second}, input, out, io.Discard,
-		func(context.Context, agentGrant) bool { return true }, func(agentGrant) (actionReader, error) {
+		func(context.Context, agentGrant) bool { return true }, nil, func(agentGrant) (actionReader, error) {
 			opened = true
 			return nil, errors.New("unexpected vault access")
 		})

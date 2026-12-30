@@ -91,3 +91,40 @@ func TestDesktopAgentProfiles(t *testing.T) {
 		t.Fatal("agent profile actions selected a broker")
 	}
 }
+
+func TestDesktopAgentProfileTouchIDRequirement(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	app := newApp("unused", true)
+	t.Cleanup(app.close)
+	available := false
+	app.touchIDAvailable = func() bool { return available }
+	app.credentials = &credentialActions{store: fakeCredentialStore{list: func() ([]string, error) {
+		return []string{"api_key"}, nil
+	}}}
+	profile := agentprofile.Profile{
+		Name: "protected", Agent: agentprofile.AgentClaude, Credential: "api_key",
+		Action: agentprofile.ActionModelsList, Cap: 2, Minutes: 5, RequireTouchID: true,
+	}
+
+	if app.TouchIDAvailable() {
+		t.Fatal("Touch ID reported available before enrollment")
+	}
+	if err := app.CreateAgentProfile(profile); err != errTouchIDUnavailable {
+		t.Fatalf("create required profile without Touch ID = %v", err)
+	}
+	if profiles, err := app.ListAgentProfiles(); err != nil || len(profiles) != 0 {
+		t.Fatalf("failed create stored a profile: %v, %v", profiles, err)
+	}
+
+	available = true
+	if !app.TouchIDAvailable() {
+		t.Fatal("Touch ID reported unavailable after enrollment")
+	}
+	if err := app.CreateAgentProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := app.ListAgentProfiles()
+	if err != nil || len(profiles) != 1 || !profiles[0].RequireTouchID {
+		t.Fatalf("list did not retain the Touch ID requirement: %v, %v", profiles, err)
+	}
+}

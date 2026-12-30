@@ -13,6 +13,7 @@ import (
 var (
 	errAgentProfileDialog   = errors.New("Could not open the native profile removal dialog")
 	errAgentProfileCanceled = errors.New("Profile removal canceled")
+	errTouchIDUnavailable   = errors.New("Touch ID is unavailable. On a supported Mac, enroll a fingerprint in System Settings and try again")
 	errAgentExecutable      = errors.New("Could not locate the Purrmit executable")
 )
 
@@ -31,9 +32,16 @@ func (a *App) ListAgentProfiles() ([]agentprofile.Profile, error) {
 	return agentprofile.List()
 }
 
+func (a *App) TouchIDAvailable() bool {
+	return a.touchIDAvailable()
+}
+
 func (a *App) CreateAgentProfile(profile agentprofile.Profile) error {
 	if err := agentprofile.Validate(profile); err != nil {
 		return err
+	}
+	if profile.RequireTouchID && !a.TouchIDAvailable() {
+		return errTouchIDUnavailable
 	}
 	a.vaultMu.Lock()
 	defer a.vaultMu.Unlock()
