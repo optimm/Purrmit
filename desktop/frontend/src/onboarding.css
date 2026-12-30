@@ -69,6 +69,9 @@
 .onboarding-summary > div { padding: 9px 11px; border-radius: 7px; background: var(--surface); overflow-wrap: anywhere; }
 .onboarding-summary dt { color: var(--muted); font-size: 11px; }
 .onboarding-summary dd { margin: 2px 0 0; font-size: 13px; font-weight: 600; }
+.onboarding-integration-preview { grid-template-columns: minmax(0, 1fr); }
+.onboarding-integration-preview dd.field-hint { font-weight: 400; }
+.onboarding-integration-wide { grid-column: 1 / -1; }
 .onboarding-next { padding-left: 19px; color: var(--muted); font-size: 13px; }
 .onboarding-next li + li { margin-top: 4px; }
 .onboarding-retention { margin: 4px 0 0; }

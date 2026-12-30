@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { endpointHint, validEndpoint } from './api-endpoint';
+import { apiTemplates } from './integration-templates';
 import {
   addAPICredential, agentLabels, changeCredential, createAgentProfile, errorText, getCredentialPolicy,
   listAgentProfiles, listCredentials, localNamePattern, touchIDAvailable,
@@ -8,7 +9,8 @@ import {
 import { Card } from './ui';
 
 type Scope = { Action: 'openai.models.list' } | { Action: 'api.read'; Method: APIMethod; Endpoint: string };
-type Selection = { credential: string; scope: Scope };
+type Integration = Scope['Action'] | (typeof apiTemplates)[number]['id'];
+type Selection = { credential: string; integration: Integration; scope: Scope };
 type Feedback = { message: string; error?: boolean };
 type Operation = 'loading' | 'continuing' | 'saving';
 
@@ -39,10 +41,10 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
   const [source, setSource] = useState<'existing' | 'new' | null>(null);
   const [label, setLabel] = useState('');
   const [newLabel, setNewLabel] = useState('');
-  const [action, setAction] = useState<Scope['Action'] | ''>('');
+  const [integration, setIntegration] = useState<Integration | ''>('');
   const [method, setMethod] = useState<APIMethod>('GET');
   const [endpoint, setEndpoint] = useState('');
-  const [added, setAdded] = useState<ReadonlyMap<string, Scope>>(() => new Map());
+  const [added, setAdded] = useState<ReadonlyMap<string, Selection>>(() => new Map());
   const [selection, setSelection] = useState<Selection | null>(null);
   const [policy, setPolicy] = useState<CredentialPolicy | null>(null);
   const [profileNames, setProfileNames] = useState<string[]>([]);
@@ -76,10 +78,13 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
 
   const adding = (source ?? (labels?.length === 0 ? 'new' : 'existing')) === 'new';
   const credential = adding ? newLabel : label;
-  const knownScope = adding ? undefined : added.get(label);
-  const chosenAction = knownScope?.Action ?? action;
-  const chosenMethod = knownScope?.Action === 'api.read' ? knownScope.Method : method;
-  const chosenEndpoint = knownScope?.Action === 'api.read' ? knownScope.Endpoint : endpoint;
+  const knownSelection = adding ? undefined : added.get(label);
+  const knownScope = knownSelection?.scope;
+  const chosenIntegration = knownSelection?.integration ?? integration;
+  const template = apiTemplates.find(item => item.id === chosenIntegration);
+  const chosenAction = template ? 'api.read' : chosenIntegration;
+  const chosenMethod = template ? 'GET' : knownScope?.Action === 'api.read' ? knownScope.Method : method;
+  const chosenEndpoint = template?.endpoint ?? (knownScope?.Action === 'api.read' ? knownScope.Endpoint : endpoint);
   const duplicateCredential = adding && !!labels?.includes(credential);
   const validCredential = labels !== null && localNamePattern.test(credential) &&
     (adding ? !duplicateCredential : labels.includes(credential));
@@ -92,6 +97,7 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
   const blocked = selection ? policyBlock(policy, selection, agent) : '';
   const duplicateProfile = profileNames.includes(name);
   const readField = selection?.scope.Action === 'api.read' && selection.scope.Method === 'GET';
+  const selectedTemplate = apiTemplates.find(item => item.id === selection?.integration);
   const fieldValid = field === '' || fieldPattern.test(field);
   const canSave = selection && !blocked && localNamePattern.test(name) && !duplicateProfile &&
     inRange(cap, maxCap) && inRange(minutes, maxMinutes) && (!readField || fieldValid) &&
@@ -103,20 +109,22 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
     onStep(step === 3 ? 2 : 1);
   }
 
-  function resetScope() {
-    setAction('');
+  function resetScope(nextIntegration: Integration | '' = '') {
+    setIntegration(nextIntegration);
     setMethod('GET');
     setEndpoint('');
+    setSelection(null);
+    setField('');
     setFeedback(null);
   }
 
   async function advance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current || !validCredential || !validScope) return;
+    if (pending.current || !validCredential || !validScope || !chosenIntegration) return;
     const scope: Scope = chosenAction === 'api.read'
       ? { Action: 'api.read', Method: chosenMethod, Endpoint: chosenEndpoint }
       : { Action: 'openai.models.list' };
-    const next = { credential, scope };
+    const next = { credential, integration: chosenIntegration, scope };
     pending.current = true;
     onBusy(true);
     setOperation('continuing');
@@ -125,7 +133,7 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
       if (adding) {
         if (scope.Action === 'api.read') await addAPICredential(credential, scope.Method, scope.Endpoint);
         else await changeCredential('AddCredential', credential);
-        setAdded(previous => new Map(previous).set(credential, scope));
+        setAdded(previous => new Map(previous).set(credential, next));
         setLabels(previous => [...(previous ?? []), credential].sort());
         setLabel(credential);
         setNewLabel('');
@@ -147,9 +155,9 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
       setCap(value => Number(value) > (current?.Cap ?? 10) ? String(current?.Cap ?? 10) : value);
       setMinutes(value => Number(value) > (current?.Minutes ?? 15) ? String(current?.Minutes ?? 15) : value);
       const previous = selection?.scope;
-      if (selection?.credential !== credential || previous?.Action !== scope.Action ||
+      if (selection?.credential !== credential || selection.integration !== next.integration || previous?.Action !== scope.Action ||
           (scope.Action === 'api.read' && previous?.Action === 'api.read' &&
-          (scope.Method !== previous.Method || scope.Endpoint !== previous.Endpoint))) setField('');
+          (scope.Method !== previous.Method || scope.Endpoint !== previous.Endpoint))) setField(template?.field ?? '');
       setSelection(next);
       onStep(3);
     } catch (error) {
@@ -225,18 +233,23 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
           </label>}
         </div>
         <div className="profile-fields">
-          <label><span className="label">Credential type</span>
-            <select value={chosenAction} required disabled={knownScope !== undefined} onChange={event => setAction(event.target.value as Scope['Action'] | '')} aria-describedby="setup-credential-type-hint">
-              <option value="">Choose a type</option>
-              <option value="openai.models.list">OpenAI API key</option>
-              <option value="api.read">Bearer token for a pinned HTTPS API</option>
+          <label className="onboarding-integration-wide"><span className="label">Integration</span>
+            <select value={chosenIntegration} required disabled={knownSelection !== undefined}
+              onChange={event => resetScope(event.target.value as Integration | '')} aria-describedby="setup-integration-hint">
+              <option value="">Choose an integration</option>
+              <option value="openai.models.list">OpenAI models</option>
+              {apiTemplates.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}
+              <option value="api.read">Custom HTTPS API</option>
             </select>
-            <small className="field-hint" id="setup-credential-type-hint">{adding
+            <small className="field-hint" id="setup-integration-hint">{adding
               ? 'Purrmit opens a native macOS dialog for the secret.'
-              : 'Choose the type you saved under this label in Vault.'}</small>
+              : 'Choose the integration that matches the credential saved in Vault.'}</small>
           </label>
         </div>
-        {chosenAction === 'api.read' && <div className="profile-fields agent-api-fields">
+        {template && <dl className="onboarding-summary onboarding-integration-preview">
+          <div><dt>Permitted action</dt><dd><code>GET {template.endpoint}</code></dd><dd className="field-hint">{template.hint}</dd></div>
+        </dl>}
+        {chosenIntegration === 'api.read' && <div className="profile-fields agent-api-fields">
           <label><span className="label">HTTP method</span>
             <select value={chosenMethod} disabled={knownScope !== undefined} onChange={event => setMethod(event.target.value as APIMethod)}>
               <option value="GET">GET</option><option value="HEAD">HEAD</option>
@@ -270,7 +283,7 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
     <dl className="onboarding-summary">
       <div><dt>Credential</dt><dd>{selection.credential}</dd></div>
       <div><dt>Launcher</dt><dd>{agentLabels[agent]}</dd></div>
-      <div><dt>Permitted action</dt><dd>{scope.Action === 'api.read' ? <code>{scope.Method} {scope.Endpoint}</code> : 'List OpenAI models'}</dd></div>
+      <div className="onboarding-integration-wide"><dt>Permitted action</dt><dd>{scope.Action === 'api.read' ? <code>{scope.Method} {scope.Endpoint}</code> : 'List OpenAI models'}</dd></div>
     </dl>
     <form onSubmit={save}>
       <fieldset disabled={operation !== null || !!blocked}>
@@ -289,13 +302,20 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy}: {
             <input type="number" value={minutes} required min={1} max={maxMinutes} step={1}
               onChange={event => setMinutes(event.target.value)} aria-invalid={minutes !== '' && !inRange(minutes, maxMinutes)}/>
           </label>
-          {readField && <label><span className="label">Top-level JSON field (optional)</span>
+          {readField && !selectedTemplate && <label><span className="label">Top-level JSON field (optional)</span>
             <input value={field} maxLength={64} autoComplete="off" autoCapitalize="none" spellCheck={false}
               onChange={event => setField(event.target.value)} aria-describedby="setup-api-field-hint" aria-invalid={!fieldValid}/>
             <small className="field-hint" id="setup-api-field-hint">Start with a letter or underscore. Use up to 64 letters, digits or underscores. Leave blank to return only the HTTP status.</small>
           </label>}
         </div>
         <div className="check-list">
+          {selectedTemplate && <label className="check">
+            <input type="checkbox" checked={field !== ''} onChange={event => setField(event.target.checked ? selectedTemplate.field : '')}
+              aria-describedby="setup-template-field-hint"/>
+            <span><strong>Return the <code>{selectedTemplate.field}</code> JSON field</strong>
+              <small id="setup-template-field-hint">Clear this option to return only the HTTP status.</small>
+            </span>
+          </label>}
           <label className="check">
             <input type="checkbox" checked={requireTouch} disabled={policy?.RequireTouchID || (!hasTouch && !touch)}
               onChange={event => setTouch(event.target.checked)} aria-describedby="setup-touch-id-hint"/>

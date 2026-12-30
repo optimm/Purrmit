@@ -203,7 +203,13 @@ In the desktop app, open **Sessions** to see active approvals, including the cre
 
 ### Connect Codex CLI or Claude Code with a saved profile
 
-In the desktop app, choose **Profiles → Set up an agent** for guided setup with a desktop Vault credential. Choose the launcher, select or add a credential, save permissions, and confirm **Connect…** in the native dialog. Then select **Check setup** to inspect the launcher file. For Claude Code, select the same project for both actions. You can run setup without a GitHub workspace broker. Saved credentials, profiles, and launcher entries remain in place if you leave setup.
+In the desktop app, choose **Profiles → Set up an agent** for guided setup with a desktop Vault credential. Choose the launcher, select an integration and choose or add a credential, save permissions, and confirm **Connect…** in the native dialog. Then select **Check setup** to inspect the launcher file. For Claude Code, select the same project for both actions. You can run setup without a GitHub workspace broker. Saved credentials, profiles, and launcher entries remain in place if you leave setup.
+
+In step 2, the **Integration** picker offers OpenAI model listing, the three bearer-token GET templates below, and **Custom HTTPS API** for a user-specified endpoint. The templates prefill a fixed endpoint and one top-level JSON field. Purrmit returns the selected field only on a successful HTTP response. You can omit the field in step 3 to return only the HTTP status. Choosing a template grants no additional permissions.
+
+- **GitHub login** returns the authenticated account’s `login`. [GitHub API reference](https://docs.github.com/en/rest/users/users#get-the-authenticated-user)
+- **GitLab.com username** returns the authenticated account’s `username`. [GitLab API reference](https://docs.gitlab.com/api/users/#retrieve-the-current-user)
+- **Cloudflare user token verification** returns the top-level `success` flag for the API operation. The token’s active status is a separate field at `result.status`. [Cloudflare API reference](https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/)
 
 To configure an agent directly from the saved profiles list, use these steps.
 
