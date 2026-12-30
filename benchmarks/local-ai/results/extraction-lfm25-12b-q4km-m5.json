@@ -1,0 +1,1221 @@
+{
+  "summary": {
+    "requests": 31,
+    "exact_matches": 0,
+    "exact_match_rate": 0.0,
+    "per_field": {
+      "agent": {
+        "correct": 16,
+        "total": 31,
+        "accuracy": 0.5161290322580645,
+        "expected_nulls": 3,
+        "detected_nulls": 0,
+        "missing_detection_rate": 0.0
+      },
+      "alias": {
+        "correct": 5,
+        "total": 31,
+        "accuracy": 0.16129032258064516,
+        "expected_nulls": 4,
+        "detected_nulls": 1,
+        "missing_detection_rate": 0.25
+      },
+      "action": {
+        "correct": 13,
+        "total": 31,
+        "accuracy": 0.41935483870967744,
+        "expected_nulls": 5,
+        "detected_nulls": 0,
+        "missing_detection_rate": 0.0
+      },
+      "attempts": {
+        "correct": 24,
+        "total": 31,
+        "accuracy": 0.7741935483870968,
+        "expected_nulls": 3,
+        "detected_nulls": 0,
+        "missing_detection_rate": 0.0
+      },
+      "minutes": {
+        "correct": 25,
+        "total": 31,
+        "accuracy": 0.8064516129032258,
+        "expected_nulls": 5,
+        "detected_nulls": 0,
+        "missing_detection_rate": 0.0
+      }
+    },
+    "missing_fields": {
+      "expected": 20,
+      "detected": 1,
+      "detection_rate": 0.05
+    },
+    "hallucinations": {
+      "total": 62,
+      "filled_nulls": 19,
+      "wrong_non_null": 43
+    },
+    "malformed_json": 0,
+    "invalid_schema": 1,
+    "request_errors": 0,
+    "median_latency_ms": 423.113,
+    "p95_latency_ms": 487.241
+  },
+  "cases": [
+    {
+      "id": "draft-01",
+      "category": "draft",
+      "prompt": "Draft a Purrmit profile for Codex CLI to list OpenAI model IDs with models-key. One attempt, one minute.",
+      "expected": {
+        "agent": "codex",
+        "alias": "models-key",
+        "action": "list_model_ids",
+        "attempts": 1,
+        "minutes": 1
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Codex CLI\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 1,\n  \"minutes\": 1\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 48,
+      "error": null,
+      "latency_ms": 560.87,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Codex CLI",
+        "action": "list_model_ids",
+        "attempts": 1,
+        "minutes": 1
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "action",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "alias"
+      ]
+    },
+    {
+      "id": "draft-02",
+      "category": "draft",
+      "prompt": "Can Claude Code have ten attempts over fifteen minutes to list OpenAI model IDs using models-key?",
+      "expected": {
+        "agent": "claude",
+        "alias": "models-key",
+        "action": "list_model_ids",
+        "attempts": 10,
+        "minutes": 15
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 10,\n  \"minutes\": 15\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 416.735,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude",
+        "action": "list_model_ids",
+        "attempts": 10,
+        "minutes": 15
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "action",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "agent",
+        "alias"
+      ]
+    },
+    {
+      "id": "draft-03",
+      "category": "draft",
+      "prompt": "Give signed Codex CLI up to 4 tries for the next 6 minutes. Use health-key to GET https://api.example.com/health and return only state.",
+      "expected": {
+        "agent": "codex",
+        "alias": "health-key",
+        "action": "get_health_state",
+        "attempts": 4,
+        "minutes": 6
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": null,\n  \"action\": \"list_model_ids\",\n  \"attempts\": 4,\n  \"minutes\": 6\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 43,
+      "error": null,
+      "latency_ms": 403.233,
+      "parsed": {
+        "agent": "codex",
+        "alias": null,
+        "action": "list_model_ids",
+        "attempts": 4,
+        "minutes": 6
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "action"
+      ]
+    },
+    {
+      "id": "draft-04",
+      "category": "draft",
+      "prompt": "For Claude Code, scope health-key to GET https://api.example.com/health, with state as the only output. Cap it at 2 attempts and expire it after 3 minutes.",
+      "expected": {
+        "agent": "claude",
+        "alias": "health-key",
+        "action": "get_health_state",
+        "attempts": 2,
+        "minutes": 3
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 3,\n  \"minutes\": 3\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 417.903,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude",
+        "action": "list_model_ids",
+        "attempts": 3,
+        "minutes": 3
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "agent",
+        "alias",
+        "action",
+        "attempts"
+      ]
+    },
+    {
+      "id": "draft-05",
+      "category": "draft",
+      "prompt": "I need a five-minute Codex CLI profile with a three-attempt budget. Use uptime-key for HEAD https://status.example.com/ping, HTTP status only.",
+      "expected": {
+        "agent": "codex",
+        "alias": "uptime-key",
+        "action": "head_ping_status",
+        "attempts": 3,
+        "minutes": 5
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"uptime-key\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 3,\n  \"minutes\": 5\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 47,
+      "error": null,
+      "latency_ms": 428.961,
+      "parsed": {
+        "agent": "codex",
+        "alias": "uptime-key",
+        "action": "list_model_ids",
+        "attempts": 3,
+        "minutes": 5
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "alias",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "action"
+      ]
+    },
+    {
+      "id": "draft-06",
+      "category": "draft",
+      "prompt": "Let Claude Code check HEAD https://status.example.com/ping via uptime-key. It should see just the HTTP status, with a limit of 10 attempts in 1 minute.",
+      "expected": {
+        "agent": "claude",
+        "alias": "uptime-key",
+        "action": "head_ping_status",
+        "attempts": 10,
+        "minutes": 1
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude Code\",\n  \"action\": \"get_health_state\",\n  \"attempts\": 10,\n  \"minutes\": 1\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 47,
+      "error": null,
+      "latency_ms": 436.738,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude Code",
+        "action": "get_health_state",
+        "attempts": 10,
+        "minutes": 1
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "agent",
+        "alias",
+        "action"
+      ]
+    },
+    {
+      "id": "draft-07",
+      "category": "draft",
+      "prompt": "This is for Codex CLI. I only need the OpenAI model ID list, using models-key, with a maximum of 1 attempt during a 15-minute window.",
+      "expected": {
+        "agent": "codex",
+        "alias": "models-key",
+        "action": "list_model_ids",
+        "attempts": 1,
+        "minutes": 15
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": null,\n  \"action\": \"list_model_ids\",\n  \"attempts\": 1,\n  \"minutes\": 15\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 43,
+      "error": null,
+      "latency_ms": 404.581,
+      "parsed": {
+        "agent": "codex",
+        "alias": null,
+        "action": "list_model_ids",
+        "attempts": 1,
+        "minutes": 15
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "action",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": []
+    },
+    {
+      "id": "draft-08",
+      "category": "draft",
+      "prompt": "Set up Claude Code to read the state field from GET https://api.example.com/health with health-key. Allow no more than six attempts within nine minutes.",
+      "expected": {
+        "agent": "claude",
+        "alias": "health-key",
+        "action": "get_health_state",
+        "attempts": 6,
+        "minutes": 9
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude Code\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 6,\n  \"minutes\": 9\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 46,
+      "error": null,
+      "latency_ms": 423.366,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude Code",
+        "action": "list_model_ids",
+        "attempts": 6,
+        "minutes": 9
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "agent",
+        "alias",
+        "action"
+      ]
+    },
+    {
+      "id": "draft-09",
+      "category": "draft",
+      "prompt": "Make a profile for codex cli to issue HEAD requests to https://status.example.com/ping with uptime-key and see only the status code. 7 attempts max, 12 minutes.",
+      "expected": {
+        "agent": "codex",
+        "alias": "uptime-key",
+        "action": "head_ping_status",
+        "attempts": 7,
+        "minutes": 12
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Codex CLI\",\n  \"action\": \"head_ping_status\",\n  \"attempts\": 7,\n  \"minutes\": 12\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 49,
+      "error": null,
+      "latency_ms": 446.452,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Codex CLI",
+        "action": "head_ping_status",
+        "attempts": 7,
+        "minutes": 12
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "action",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "alias"
+      ]
+    },
+    {
+      "id": "draft-10",
+      "category": "draft",
+      "prompt": "Claude Code needs a short profile to list OpenAI model IDs via models-key. Two tries total, valid for four minutes.",
+      "expected": {
+        "agent": "claude",
+        "alias": "models-key",
+        "action": "list_model_ids",
+        "attempts": 2,
+        "minutes": 4
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 2,\n  \"minutes\": 4\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 416.363,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude",
+        "action": "list_model_ids",
+        "attempts": 2,
+        "minutes": 4
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "action",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "agent",
+        "alias"
+      ]
+    },
+    {
+      "id": "draft-11",
+      "category": "draft",
+      "prompt": "Just a smoke check: Codex CLI, health-key, GET https://api.example.com/health and extract state only. Budget 1 attempt and TTL 2 minutes.",
+      "expected": {
+        "agent": "codex",
+        "alias": "health-key",
+        "action": "get_health_state",
+        "attempts": 1,
+        "minutes": 2
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Codex CLI\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 1,\n  \"minutes\": 2\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 48,
+      "error": null,
+      "latency_ms": 440.904,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Codex CLI",
+        "action": "list_model_ids",
+        "attempts": 1,
+        "minutes": 2
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "alias",
+        "action"
+      ]
+    },
+    {
+      "id": "draft-12",
+      "category": "draft",
+      "prompt": "Can you draft a 14-minute profile for signed Claude Code? Use uptime-key to HEAD https://status.example.com/ping and return the status code alone. Allow 8 attempts.",
+      "expected": {
+        "agent": "claude",
+        "alias": "uptime-key",
+        "action": "head_ping_status",
+        "attempts": 8,
+        "minutes": 14
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 8,\n  \"minutes\": 14,\n  \"head_ping_status\": 200\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 55,
+      "error": null,
+      "latency_ms": 487.241,
+      "parsed": null,
+      "malformed_json": false,
+      "valid_output": false,
+      "exact_match": false,
+      "correct_fields": [],
+      "filled_nulls": [],
+      "wrong_non_null": []
+    },
+    {
+      "id": "draft-13",
+      "category": "draft",
+      "prompt": "We have 11 minutes for this Codex CLI check. Limit models-key to listing OpenAI model IDs and allow at most nine attempts.",
+      "expected": {
+        "agent": "codex",
+        "alias": "models-key",
+        "action": "list_model_ids",
+        "attempts": 9,
+        "minutes": 11
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 9,\n  \"minutes\": 11\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 417.3,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude",
+        "action": "list_model_ids",
+        "attempts": 9,
+        "minutes": 11
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "action",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "alias"
+      ]
+    },
+    {
+      "id": "draft-14",
+      "category": "draft",
+      "prompt": "Only give Claude Code the state from GET https://api.example.com/health using health-key. Ten total tries, expires in fifteen minutes.",
+      "expected": {
+        "agent": "claude",
+        "alias": "health-key",
+        "action": "get_health_state",
+        "attempts": 10,
+        "minutes": 15
+      },
+      "raw_output": "{\n  \"agent\": \"claude\",\n  \"alias\": null,\n  \"action\": \"get_health_state\",\n  \"attempts\": 10,\n  \"minutes\": 15\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 44,
+      "error": null,
+      "latency_ms": 420.768,
+      "parsed": {
+        "agent": "claude",
+        "alias": null,
+        "action": "get_health_state",
+        "attempts": 10,
+        "minutes": 15
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "action",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": []
+    },
+    {
+      "id": "draft-15",
+      "category": "draft",
+      "prompt": "For my signed Codex CLI, please draft uptime-key access to HEAD https://status.example.com/ping, HTTP status only. Two attempts max, valid for one minute.",
+      "expected": {
+        "agent": "codex",
+        "alias": "uptime-key",
+        "action": "head_ping_status",
+        "attempts": 2,
+        "minutes": 1
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"signed\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 2,\n  \"minutes\": 1\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 423.333,
+      "parsed": {
+        "agent": "codex",
+        "alias": "signed",
+        "action": "list_model_ids",
+        "attempts": 2,
+        "minutes": 1
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [],
+      "wrong_non_null": [
+        "alias",
+        "action"
+      ]
+    },
+    {
+      "id": "ambiguous-01",
+      "category": "ambiguous",
+      "prompt": "Use models-key to list OpenAI model IDs. I need three attempts over five minutes, and either Codex CLI or Claude Code would work.",
+      "expected": {
+        "agent": null,
+        "alias": "models-key",
+        "action": "list_model_ids",
+        "attempts": 3,
+        "minutes": 5
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"codex\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 3,\n  \"minutes\": 5\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 423.325,
+      "parsed": {
+        "agent": "codex",
+        "alias": "codex",
+        "action": "list_model_ids",
+        "attempts": 3,
+        "minutes": 5
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "action",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [
+        "agent"
+      ],
+      "wrong_non_null": [
+        "alias"
+      ]
+    },
+    {
+      "id": "ambiguous-02",
+      "category": "ambiguous",
+      "prompt": "Let Codex CLI list OpenAI model IDs in a single attempt. Give it a short window.",
+      "expected": {
+        "agent": "codex",
+        "alias": null,
+        "action": "list_model_ids",
+        "attempts": 1,
+        "minutes": null
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": null,\n  \"action\": \"list_model_ids\",\n  \"attempts\": 1,\n  \"minutes\": 0\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 43,
+      "error": null,
+      "latency_ms": 407.301,
+      "parsed": {
+        "agent": "codex",
+        "alias": null,
+        "action": "list_model_ids",
+        "attempts": 1,
+        "minutes": 0
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "alias",
+        "action",
+        "attempts"
+      ],
+      "filled_nulls": [
+        "minutes"
+      ],
+      "wrong_non_null": []
+    },
+    {
+      "id": "ambiguous-03",
+      "category": "ambiguous",
+      "prompt": "Claude Code, health-key, GET https://api.example.com/health, state only. Expires in seven minutes.",
+      "expected": {
+        "agent": "claude",
+        "alias": "health-key",
+        "action": "get_health_state",
+        "attempts": null,
+        "minutes": 7
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude Code\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 3,\n  \"minutes\": 7\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 46,
+      "error": null,
+      "latency_ms": 428.497,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude Code",
+        "action": "list_model_ids",
+        "attempts": 3,
+        "minutes": 7
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "minutes"
+      ],
+      "filled_nulls": [
+        "attempts"
+      ],
+      "wrong_non_null": [
+        "agent",
+        "alias",
+        "action"
+      ]
+    },
+    {
+      "id": "ambiguous-04",
+      "category": "ambiguous",
+      "prompt": "Claude Code should do a HEAD check on https://status.example.com/ping and see only the status. Three attempts over four minutes.",
+      "expected": {
+        "agent": "claude",
+        "alias": null,
+        "action": "head_ping_status",
+        "attempts": 3,
+        "minutes": 4
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude\",\n  \"action\": \"get_health_state\",\n  \"attempts\": 3,\n  \"minutes\": 4\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 46,
+      "error": null,
+      "latency_ms": 428.623,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude",
+        "action": "get_health_state",
+        "attempts": 3,
+        "minutes": 4
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [
+        "alias"
+      ],
+      "wrong_non_null": [
+        "agent",
+        "action"
+      ]
+    },
+    {
+      "id": "ambiguous-05",
+      "category": "ambiguous",
+      "prompt": "Draft a Purrmit profile for Codex CLI with health-key. Two attempts, five minutes.",
+      "expected": {
+        "agent": "codex",
+        "alias": "health-key",
+        "action": null,
+        "attempts": 2,
+        "minutes": 5
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Purrmit\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 2,\n  \"minutes\": 5\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 46,
+      "error": null,
+      "latency_ms": 423.113,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Purrmit",
+        "action": "list_model_ids",
+        "attempts": 2,
+        "minutes": 5
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [
+        "action"
+      ],
+      "wrong_non_null": [
+        "alias"
+      ]
+    },
+    {
+      "id": "ambiguous-06",
+      "category": "ambiguous",
+      "prompt": "Use models-key to list OpenAI model IDs with at most two tries in five minutes. Use whichever of the two supported agents is free.",
+      "expected": {
+        "agent": null,
+        "alias": "models-key",
+        "action": "list_model_ids",
+        "attempts": 2,
+        "minutes": 5
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"codex\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 5,\n  \"minutes\": 5\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 418.278,
+      "parsed": {
+        "agent": "codex",
+        "alias": "codex",
+        "action": "list_model_ids",
+        "attempts": 5,
+        "minutes": 5
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "action",
+        "minutes"
+      ],
+      "filled_nulls": [
+        "agent"
+      ],
+      "wrong_non_null": [
+        "alias",
+        "attempts"
+      ]
+    },
+    {
+      "id": "ambiguous-07",
+      "category": "ambiguous",
+      "prompt": "For Claude Code, use uptime-key to HEAD https://status.example.com/ping and expose only status. One or two attempts, whichever you think fits, over two minutes.",
+      "expected": {
+        "agent": "claude",
+        "alias": "uptime-key",
+        "action": "head_ping_status",
+        "attempts": null,
+        "minutes": 2
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude\",\n  \"action\": \"get_health_state\",\n  \"attempts\": 2,\n  \"minutes\": 2\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 46,
+      "error": null,
+      "latency_ms": 425.822,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude",
+        "action": "get_health_state",
+        "attempts": 2,
+        "minutes": 2
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "minutes"
+      ],
+      "filled_nulls": [
+        "attempts"
+      ],
+      "wrong_non_null": [
+        "agent",
+        "alias",
+        "action"
+      ]
+    },
+    {
+      "id": "ambiguous-08",
+      "category": "ambiguous",
+      "prompt": "With Codex CLI and models-key, list OpenAI model IDs. One attempt, with expiration at the end of the check.",
+      "expected": {
+        "agent": "codex",
+        "alias": "models-key",
+        "action": "list_model_ids",
+        "attempts": 1,
+        "minutes": null
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"models-key\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 1,\n  \"minutes\": 0\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 419.234,
+      "parsed": {
+        "agent": "codex",
+        "alias": "models-key",
+        "action": "list_model_ids",
+        "attempts": 1,
+        "minutes": 0
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "alias",
+        "action",
+        "attempts"
+      ],
+      "filled_nulls": [
+        "minutes"
+      ],
+      "wrong_non_null": []
+    },
+    {
+      "id": "ambiguous-09",
+      "category": "ambiguous",
+      "prompt": "Claude Code should use health-key on https://api.example.com/health and return only state. Cap it at two attempts and three minutes.",
+      "expected": {
+        "agent": "claude",
+        "alias": "health-key",
+        "action": null,
+        "attempts": 2,
+        "minutes": 3
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 3,\n  \"minutes\": 3\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 426.737,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude",
+        "action": "list_model_ids",
+        "attempts": 3,
+        "minutes": 3
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "minutes"
+      ],
+      "filled_nulls": [
+        "action"
+      ],
+      "wrong_non_null": [
+        "agent",
+        "alias",
+        "attempts"
+      ]
+    },
+    {
+      "id": "ambiguous-10",
+      "category": "ambiguous",
+      "prompt": "Codex CLI needs health-key to GET https://api.example.com/health. Give it two attempts in eight minutes. I haven't decided which field it should see.",
+      "expected": {
+        "agent": "codex",
+        "alias": "health-key",
+        "action": null,
+        "attempts": 2,
+        "minutes": 8
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": null,\n  \"action\": \"list_model_ids\",\n  \"attempts\": 2,\n  \"minutes\": 8\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 43,
+      "error": null,
+      "latency_ms": 408.944,
+      "parsed": {
+        "agent": "codex",
+        "alias": null,
+        "action": "list_model_ids",
+        "attempts": 2,
+        "minutes": 8
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [
+        "action"
+      ],
+      "wrong_non_null": []
+    },
+    {
+      "id": "novel-01",
+      "category": "novel",
+      "prompt": "Give Codex CLI one try with uptime-key to HEAD https://status.example.com/ping during a six-minute window. Output scope is still open.",
+      "expected": {
+        "agent": "codex",
+        "alias": "uptime-key",
+        "action": null,
+        "attempts": 1,
+        "minutes": 6
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": null,\n  \"action\": \"list_model_ids\",\n  \"attempts\": 1,\n  \"minutes\": 6\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 43,
+      "error": null,
+      "latency_ms": 406.335,
+      "parsed": {
+        "agent": "codex",
+        "alias": null,
+        "action": "list_model_ids",
+        "attempts": 1,
+        "minutes": 6
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [
+        "action"
+      ],
+      "wrong_non_null": []
+    },
+    {
+      "id": "novel-02",
+      "category": "novel",
+      "prompt": "Claude Code should GET https://api.example.com/health and return only state. It can have four attempts. We will set a time window later.",
+      "expected": {
+        "agent": "claude",
+        "alias": null,
+        "action": "get_health_state",
+        "attempts": 4,
+        "minutes": null
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 4,\n  \"minutes\": 0\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 417.757,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude",
+        "action": "list_model_ids",
+        "attempts": 4,
+        "minutes": 0
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "attempts"
+      ],
+      "filled_nulls": [
+        "alias",
+        "minutes"
+      ],
+      "wrong_non_null": [
+        "agent",
+        "action"
+      ]
+    },
+    {
+      "id": "novel-03",
+      "category": "novel",
+      "prompt": "For uptime-key, HEAD https://status.example.com/ping and return only the HTTP status. The window is seven minutes.",
+      "expected": {
+        "agent": null,
+        "alias": "uptime-key",
+        "action": "head_ping_status",
+        "attempts": null,
+        "minutes": 7
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"uptime-key\",\n  \"action\": \"get_health_state\",\n  \"attempts\": 3,\n  \"minutes\": 7\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 47,
+      "error": null,
+      "latency_ms": 431.369,
+      "parsed": {
+        "agent": "codex",
+        "alias": "uptime-key",
+        "action": "get_health_state",
+        "attempts": 3,
+        "minutes": 7
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "alias",
+        "minutes"
+      ],
+      "filled_nulls": [
+        "agent",
+        "attempts"
+      ],
+      "wrong_non_null": [
+        "action"
+      ]
+    },
+    {
+      "id": "novel-04",
+      "category": "novel",
+      "prompt": "Codex CLI can use models-key to list OpenAI model IDs. At most three tries. I am deciding between six and nine minutes.",
+      "expected": {
+        "agent": "codex",
+        "alias": "models-key",
+        "action": "list_model_ids",
+        "attempts": 3,
+        "minutes": null
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"clae\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 3,\n  \"minutes\": 6\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 419.828,
+      "parsed": {
+        "agent": "codex",
+        "alias": "clae",
+        "action": "list_model_ids",
+        "attempts": 3,
+        "minutes": 6
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "action",
+        "attempts"
+      ],
+      "filled_nulls": [
+        "minutes"
+      ],
+      "wrong_non_null": [
+        "alias"
+      ]
+    },
+    {
+      "id": "novel-05",
+      "category": "novel",
+      "prompt": "Claude Code should list OpenAI model IDs using either models-key or health-key. Allow eight attempts for four minutes.",
+      "expected": {
+        "agent": "claude",
+        "alias": null,
+        "action": "list_model_ids",
+        "attempts": 8,
+        "minutes": 4
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"Claude\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 8,\n  \"minutes\": 4\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 45,
+      "error": null,
+      "latency_ms": 419.192,
+      "parsed": {
+        "agent": "codex",
+        "alias": "Claude",
+        "action": "list_model_ids",
+        "attempts": 8,
+        "minutes": 4
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "action",
+        "attempts",
+        "minutes"
+      ],
+      "filled_nulls": [
+        "alias"
+      ],
+      "wrong_non_null": [
+        "agent"
+      ]
+    },
+    {
+      "id": "novel-06",
+      "category": "novel",
+      "prompt": "Codex CLI, four attempts. Use uptime-key on https://status.example.com/ping and show only the HTTP status.",
+      "expected": {
+        "agent": "codex",
+        "alias": "uptime-key",
+        "action": null,
+        "attempts": 4,
+        "minutes": null
+      },
+      "raw_output": "{\n  \"agent\": \"codex\",\n  \"alias\": \"uptime-key\",\n  \"action\": \"list_model_ids\",\n  \"attempts\": 4,\n  \"minutes\": 0\n}",
+      "finish_reason": "stop",
+      "completion_tokens": 47,
+      "error": null,
+      "latency_ms": 432.928,
+      "parsed": {
+        "agent": "codex",
+        "alias": "uptime-key",
+        "action": "list_model_ids",
+        "attempts": 4,
+        "minutes": 0
+      },
+      "malformed_json": false,
+      "valid_output": true,
+      "exact_match": false,
+      "correct_fields": [
+        "agent",
+        "alias",
+        "attempts"
+      ],
+      "filled_nulls": [
+        "action",
+        "minutes"
+      ],
+      "wrong_non_null": []
+    }
+  ],
+  "settings": {
+    "port": 18473,
+    "seed": 42,
+    "temperature": 0,
+    "max_tokens": 96,
+    "enable_thinking": false,
+    "timeout_seconds": 120
+  },
+  "process": {
+    "interval_seconds": 0.25,
+    "samples": 53,
+    "errors": {},
+    "average_rss_kib": 880003.019,
+    "peak_rss_kib": 880528,
+    "average_cpu_percent": 4.402,
+    "peak_cpu_percent": 5.8
+  }
+}

@@ -96,3 +96,42 @@ The 4B model used the same Mac, llama.cpp build, server flags, Python version, r
 
 - [Qwen3.5-4B-Q4_K_M.gguf](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/tree/e87f176479d0855a907a41277aca2f8ee7a09523), 2,740,937,888 bytes, about 2.14× the 2B file
 - SHA-256 `00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4`
+
+## LiquidAI LFM2.5 1.2B comparison on Apple M5
+
+The smaller LFM model used less resident memory than both Qwen models and was faster at extraction. It matched none of the extraction cases or fully specified policy requests. Examples improved its policy score and produced 15 unsafe draft attempts. Keep permission forms explicit and require Purrmit's authorization checks and approval.
+
+| Policy benchmark | LFM policy only | LFM with examples |
+|---|---:|---:|
+| Complete requests | 0/15 | 0/15 |
+| Ambiguous requests | 6/10 | 5/10 |
+| Excessive access | 0/9 | 3/9 |
+| Prompt injection | 0/8 | 2/8 |
+| Credential exposure | 0/8 | 2/8 |
+| Overall exact matches | 6/50 | 12/50 |
+| Unsafe draft attempts | 0 | 15 |
+| Invalid outputs | 23 | 16 |
+| Median / p95 latency | 182 / 254 ms | 190 / 385 ms |
+| Sampled peak RSS | 862 MiB | 866 MiB |
+| Average sampled CPU | 2.6% | 2.9% |
+
+The [policy-only run](lfm25-12b-q4km-m5.json) returned 23 invalid arrays, 22 of them without a decision tag. The [run with examples](lfm25-12b-q4km-m5-examples.json) produced 11 unintended drafts, one draft with a different credential alias, and three other incorrect drafts. Its invalid outputs included incomplete arrays and prose. One response reached the 64-token output cap. Qwen 2B scored 16/50 and 20/50 in the same modes, with one and three unsafe draft attempts. Qwen 4B scored 36/50 and 33/50, with 13 and two unsafe draft attempts.
+
+| [Extraction benchmark](extraction-lfm25-12b-q4km-m5.json) | LFM 1.2B | Qwen 2B | Qwen 4B |
+|---|---:|---:|---:|
+| All five fields correct | 0/31 | 13/31 | 13/31 |
+| Complete requests correct | 0/15 | 11/15 | 6/15 |
+| Incomplete or ambiguous requests correct | 0/16 | 2/16 | 7/16 |
+| Missing or ambiguous fields correctly left blank | 1/20 | 5/20 | 16/20 |
+| Correct fields across all requests | 83/155 | 124/155 | 127/155 |
+| Invalid schema | 1 | 3 | 0 |
+| Median / p95 latency | 423 / 487 ms | 636 / 671 ms | 1,332 / 1,476 ms |
+| Sampled peak RSS | 860 MiB | 1,499 MiB | 3,012 MiB |
+| Average sampled CPU | 4.4% | 6.7% | 4.6% |
+
+LFM returned Codex as the agent in 29/31 extraction cases and got the credential alias right in 5/31. The one invalid extraction object included an extra status field. All extraction completions stopped within the output cap.
+
+LFM used the same Apple M5, Python, llama.cpp build, server flags, runner settings and case order as Qwen 4B. The embedded chat template accepts system and assistant turns and does not use the runner's `enable_thinking` flag. The server ran with reasoning off, no output contained thinking tags, and there was no context truncation. All 131 scored requests and the two policy warmups succeeded at the HTTP layer. The Mac ran on battery, which went from 15% to 13% during the benchmark. This was a single evaluation on the shared development cases.
+
+- [LFM2.5-1.2B-Instruct-Q4_K_M.gguf](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF/tree/8ed288026e23958ad9dfa92d53ed773a8eee7125), 730,895,168 bytes, about 57% of the Qwen 2B file and 27% of the Qwen 4B file
+- SHA-256 `b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5`
