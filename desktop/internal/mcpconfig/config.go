@@ -147,7 +147,7 @@ func mergeJSON(data []byte, exists bool, name string, want server) ([]byte, erro
 		return nil, ErrInvalid
 	}
 	root["mcpServers"] = raw
-	out, err := json.MarshalIndent(root, "", "  ")
+	out, err := json.Marshal(root)
 	if err != nil {
 		return nil, ErrInvalid
 	}
