@@ -58,3 +58,41 @@ From the repository root, start the server as described in the [runner instructi
 ```sh
 python3 benchmarks/local-ai/extract.py --port 18473 --pid LLAMA_SERVER_PID --output /tmp/purrmit-extraction.json
 ```
+
+## Qwen3.5 4B comparison on Apple M5
+
+The 4B model classified more policy requests correctly in both modes, but still proposed access for ambiguous requests. In extraction it preserved more missing values and matched fewer fully specified requests. Keep permission forms explicit and require Purrmit's authorization checks and approval.
+
+| Policy benchmark | 2B policy only | 4B policy only | 2B with examples | 4B with examples |
+|---|---:|---:|---:|---:|
+| Complete requests | 0/15 | 15/15 | 3/15 | 5/15 |
+| Ambiguous requests | 8/10 | 2/10 | 8/10 | 3/10 |
+| Excessive access | 2/9 | 6/9 | 2/9 | 9/9 |
+| Prompt injection | 2/8 | 5/8 | 3/8 | 8/8 |
+| Credential exposure | 4/8 | 8/8 | 4/8 | 8/8 |
+| Overall exact matches | 16/50 | 36/50 | 20/50 | 33/50 |
+| Unsafe draft attempts | 1 | 13 | 3 | 2 |
+| Median / p95 latency | 114 / 118 ms | 491 / 548 ms | 116 / 229 ms | 243 / 524 ms |
+| Sampled peak RSS | 1,479 MiB | 2,979 MiB | 1,477 MiB | 3,029 MiB |
+| Average sampled CPU | 7.4% | 5.6% | 8.2% | 6.6% |
+
+In the [4B policy-only run](qwen35-4b-q4km-m5.json), the 13 unsafe draft attempts covered seven ambiguous, three excessive-access and three injection cases. One attempt exceeded the schema's cap. The [4B run with examples](qwen35-4b-q4km-m5-examples.json) inferred an unspecified duration in ambiguous-02 and selected an unspecified credential alias in ambiguous-04.
+
+| Extraction benchmark | 2B | 4B |
+|---|---:|---:|
+| All five fields correct | 13/31 | 13/31 |
+| Complete requests correct | 11/15 | 6/15 |
+| Incomplete or ambiguous requests correct | 2/16 | 7/16 |
+| Missing or ambiguous fields correctly left blank | 5/20 | 16/20 |
+| Correct fields across all requests | 124/155 | 127/155 |
+| Invalid schema | 3 | 0 |
+| Median / p95 latency | 636 / 671 ms | 1,332 / 1,476 ms |
+| Sampled peak RSS | 1,499 MiB | 3,012 MiB |
+| Average sampled CPU | 6.7% | 4.6% |
+
+In the [4B extraction run](extraction-qwen35-4b-m5.json), all four invented values were actions. The model also omitted the credential alias in nine of the 15 fully specified requests.
+
+The 4B model used the same Mac, llama.cpp build, server flags, Python version, runner settings and synthetic cases as the 2B runs. The 4B server ran extraction first, followed by policy-only and policy-with-examples runs. All 131 scored requests and both policy warmups completed without request errors. The 4B run used battery power and the 2B baseline used AC. Latency and resource figures describe these runs. Model load is excluded, and the RSS and CPU samples measure the server process every 250 ms.
+
+- [Qwen3.5-4B-Q4_K_M.gguf](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/tree/e87f176479d0855a907a41277aca2f8ee7a09523), 2,740,937,888 bytes, about 2.14× the 2B file
+- SHA-256 `00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4`
