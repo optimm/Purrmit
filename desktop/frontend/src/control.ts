@@ -40,6 +40,10 @@ export type AgentProfile = {
   | { Action: 'openai.models.list' }
   | { Action: 'api.read'; Method: APIMethod; Endpoint: string; Field?: string }
 );
+export type CredentialPolicy = {
+  Credential: string; Agent: Agent | 'either' | 'blocked'; Action: AgentProfile['Action'];
+  Cap: number; Minutes: number; RequireTouchID: boolean;
+};
 export type AgentSessionEvent = { At: string; Decision: string; Reason: string; Attempt: number };
 export type AgentSession = {
   ID: string; Agent: Agent | 'unverified'; Profile: string; Credential: string;
@@ -83,6 +87,9 @@ declare global {
       AddAPICredential: (name: string, method: APIMethod, endpoint: string) => Promise<void>;
       AddCredential: (name: string) => Promise<void>;
       RemoveCredential: (name: string) => Promise<void>;
+      GetCredentialPolicy: (name: string) => Promise<CredentialPolicy | null>;
+      SaveCredentialPolicy: (policy: CredentialPolicy) => Promise<void>;
+      RemoveCredentialPolicy: (name: string) => Promise<void>;
       ListAgentSessions: () => Promise<AgentSession[] | null>;
       RevokeAgentSession: (id: string) => Promise<void>;
       ListAgentProfiles: () => Promise<AgentProfile[] | null>;
@@ -146,6 +153,24 @@ export async function listCredentials(): Promise<string[]> {
   const bridge = window.go?.main?.App;
   if (!bridge?.ListCredentials) throw new Error('Open Purrmit in its native desktop window.');
   return (await bridge.ListCredentials()) ?? [];
+}
+
+export async function getCredentialPolicy(name: string): Promise<CredentialPolicy | null> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.GetCredentialPolicy) throw new Error('Open Purrmit in its native desktop window.');
+  return (await bridge.GetCredentialPolicy(name)) ?? null;
+}
+
+export async function saveCredentialPolicy(policy: CredentialPolicy): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.SaveCredentialPolicy) throw new Error('Open Purrmit in its native desktop window.');
+  await bridge.SaveCredentialPolicy(policy);
+}
+
+export async function resetCredentialPolicy(name: string): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.RemoveCredentialPolicy) throw new Error('Open Purrmit in its native desktop window.');
+  await bridge.RemoveCredentialPolicy(name);
 }
 
 export async function agentExecutable(): Promise<string> {

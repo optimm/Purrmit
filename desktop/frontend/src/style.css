@@ -163,6 +163,12 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 10p
 .credential-row { padding: 7px 10px; }
 .credential-row + .credential-row { border-top: 1px solid var(--line); }
 .credential-row code { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
+.credential-policy-form { flex: 0 0 100%; padding: 10px 0 4px; border-top: 1px solid var(--line); }
+.credential-policy-fields { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.credential-policy-fields > label { flex: 1 1 170px; }
+.credential-policy-fields .credential-policy-touch, .credential-policy-buttons { flex-basis: 100%; display: flex; align-items: center; gap: 8px; }
+.credential-policy-touch { color: var(--muted); font-size: 12px; }
+.credential-policy-touch input { width: auto; }
 .vault-details > summary { padding: 13px 17px; color: var(--ink); font-size: 13px; font-weight: 680; }
 .vault-details > summary .badge { margin-left: 8px; }
 .vault-details-body { padding: 0 12px 12px; }

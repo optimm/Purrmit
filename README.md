@@ -140,6 +140,14 @@ The desktop lists public names. **Refresh** checks Keychain again. **Remove…**
 
 The local desktop build is ad-hoc signed. Rebuilding or re-signing can change the identity Keychain uses for its access control, even at the same path. Keep the build that enrolled the credentials or remove its entries before replacing it. If the replacement cannot access an old item, enroll the credential again under a new name.
 
+### Limit local MCP use of a credential
+
+In **Vault → Local credentials**, choose **Usage policy** beside a saved name. Select verified **Codex CLI**, verified **Claude Code**, **Either verified launcher**, or **Block all local MCP use**. Choose the action, a maximum of 1 to 10 upstream attempts, and a maximum of 1 to 15 minutes per session. To require biometric approval, select **Require Touch ID in the managed profile**. Choose **Save policy…** and review the credential name and scope in the native confirmation.
+
+A saved policy blocks manual and unverified MCP sessions for that name. A managed profile must match the allowed launcher and action, fit both limits, and require Touch ID if the policy requires it. Every permitted session still needs human approval. Purrmit checks the policy before dispatch. Previously sent requests can still complete upstream.
+
+Policies are opt-in and stored under `~/.purrmit/credential-policies` for the OS account. They follow the Vault name, including if a credential is removed and added again with the same name. **Reset policy…** requires native confirmation and restores the normal managed-profile and manual approval flows. Install current versions of both the desktop app and any CLI binaries used to connect agents. Older versions can run without enforcing these policies. This control applies to Purrmit’s local MCP entry points and provides no isolation from processes that can act directly on the host.
+
 ### Manage a GitHub App key in Vault
 
 Open **Vault**, expand **GitHub App**, enter the decimal GitHub App ID, and choose **Add from PEM…**. Select the GitHub App's RSA private key PEM in the macOS file picker. The desktop validates the PEM locally and adds it to the default Keychain for your macOS user under service `agent-security.github-app` and account equal to the App ID. Keychain items are shared across workspaces for that user. Add preserves an existing item for the same ID. Keep the source PEM out of command arguments, environment variables, repository files, and Docker configuration.
@@ -210,9 +218,9 @@ Purrmit checks that the selected signed native launcher is its direct parent. Us
 
 To add biometric approval to a new managed profile, turn on **Require Touch ID** before saving. It is off by default. If the option is unavailable, enroll a fingerprint in **System Settings → Touch ID & Password** on a supported Mac, then refresh **Profiles**. The saved profile shows a **Touch ID required** badge.
 
-The requirement applies to the selected managed Claude Code or Codex CLI profile when Purrmit runs through either the desktop executable or `bin/purrmit`. On the first tool call of each MCP session, Purrmit asks for native approval, then requires a fresh Touch ID check within 30 seconds. Passwords and other fallback methods cannot satisfy this check. If Touch ID is unavailable, canceled, times out, or fails, Purrmit denies the session before dispatch. The setting is per profile. Existing profiles, manual `agent models` sessions, and GitHub approvals keep their current approval behavior.
+The requirement applies to the selected managed Claude Code or Codex CLI profile when Purrmit runs through either the desktop executable or `bin/purrmit`. On the first tool call of each MCP session, Purrmit asks for native approval, then requires a fresh Touch ID check within 30 seconds. Passwords and other fallback methods cannot satisfy this check. If Touch ID is unavailable, canceled, times out, or fails, Purrmit denies the session before dispatch. A [Vault usage policy](#limit-local-mcp-use-of-a-credential) can require this setting on any profile that uses the credential.
 
-Purrmit rechecks the launcher and saved profile before dispatch. Removing a profile through the desktop’s native confirmation stops later dispatches. Requests already in flight can still complete. The profile applies to the `agent profile NAME` invocation. The manual `agent models` command has its own approval flow.
+Purrmit rechecks the launcher and saved profile before dispatch. Removing a profile through the desktop’s native confirmation stops later dispatches. Requests already in flight can still complete. The profile applies to the `agent profile NAME` invocation. The manual `agent models` command has its own approval flow for credentials without a Vault usage policy.
 
 ### Read a custom HTTPS API using a saved profile
 

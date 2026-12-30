@@ -33,9 +33,10 @@ type App struct {
 	selected string
 	owned    *offlineBroker
 
-	vaultMu     sync.Mutex
-	vault       *vaultActions
-	credentials *credentialActions
+	vaultMu            sync.Mutex
+	vault              *vaultActions
+	credentials        *credentialActions
+	credentialPolicies *credentialPolicyActions
 
 	touchIDAvailable func() bool
 	chooseMCPProject func() (string, error)

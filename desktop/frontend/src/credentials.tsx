@@ -1,7 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { addAPICredential, changeCredential, errorText, listCredentials, localNamePattern, type APIMethod } from './control';
+import {
+  addAPICredential, changeCredential, errorText, getCredentialPolicy, listCredentials, localNamePattern,
+  resetCredentialPolicy, saveCredentialPolicy, type APIMethod, type CredentialPolicy,
+} from './control';
 import { endpointHint, validEndpoint } from './api-endpoint';
 import { Badge, Card, Icon } from './ui';
+
+type PolicyEditor = { draft: CredentialPolicy; saved: boolean; edited: boolean };
+
+function defaultPolicy(name: string): CredentialPolicy {
+  return {Credential: name, Agent: 'blocked', Action: 'openai.models.list', Cap: 1, Minutes: 1, RequireTouchID: false};
+}
 
 export function LocalCredentials({active}: {active: boolean}) {
   const [name, setName] = useState('');
@@ -12,6 +21,7 @@ export function LocalCredentials({active}: {active: boolean}) {
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
   const [feedback, setFeedback] = useState<{message: string; error?: boolean} | null>(null);
+  const [policy, setPolicy] = useState<PolicyEditor | null>(null);
   const pending = useRef(false);
   const validName = localNamePattern.test(name);
   const customAPI = kind === 'api';
@@ -32,6 +42,7 @@ export function LocalCredentials({active}: {active: boolean}) {
     pending.current = true;
     setBusy('list');
     setFeedback(null);
+    setPolicy(null);
     try {
       await load();
     } finally {
@@ -56,12 +67,52 @@ export function LocalCredentials({active}: {active: boolean}) {
       if (adding) {
         setName('');
         setEndpoint('');
+      } else if (policy?.draft.Credential === target) {
+        setPolicy(null);
       }
       setFeedback({message: adding ? `Added ${target}.` : `Removed ${target}.`});
       await load();
     } catch (error) {
       const message = errorText(error);
       setFeedback({message, error: message !== 'Keychain action canceled'});
+    } finally {
+      pending.current = false;
+      setBusy('');
+    }
+  }
+
+  async function openPolicy(target: string) {
+    if (pending.current) return;
+    setFeedback(null);
+    setPolicy(null);
+    if (policy?.draft.Credential === target) return;
+    pending.current = true;
+    setBusy(`policy:${target}`);
+    try {
+      const saved = await getCredentialPolicy(target);
+      setPolicy({draft: saved ?? defaultPolicy(target), saved: saved !== null, edited: false});
+    } catch (error) {
+      setFeedback({message: errorText(error), error: true});
+    } finally {
+      pending.current = false;
+      setBusy('');
+    }
+  }
+
+  async function changePolicy(reset: boolean) {
+    if (pending.current || !policy) return;
+    const {draft} = policy;
+    pending.current = true;
+    setBusy(reset ? 'policy-reset' : 'policy-save');
+    setFeedback(null);
+    try {
+      if (reset) await resetCredentialPolicy(draft.Credential);
+      else await saveCredentialPolicy(draft);
+      setPolicy({draft: reset ? defaultPolicy(draft.Credential) : draft, saved: !reset, edited: false});
+      setFeedback({message: `Usage policy ${reset ? 'reset' : 'saved'} for ${draft.Credential}.`});
+    } catch (error) {
+      const message = errorText(error);
+      setFeedback({message, error: message !== 'Credential usage policy change canceled'});
     } finally {
       pending.current = false;
       setBusy('');
@@ -131,12 +182,64 @@ export function LocalCredentials({active}: {active: boolean}) {
       {!!names?.length && <ul className="credential-rows">
         {names.map(target => <li className="credential-row" key={target}>
           <code>{target}</code>
+          <button className="btn" type="button" disabled={!!busy} aria-label={`Usage policy for ${target}`}
+            aria-expanded={policy?.draft.Credential === target} onClick={() => void openPolicy(target)}>
+            {busy === `policy:${target}` ? 'Loading…' : 'Usage policy'}
+          </button>
           <button className="btn danger" type="button" disabled={!!busy} aria-label={`Remove credential ${target}`}
             onClick={() => void change('RemoveCredential', target)}>
             {busy === `remove:${target}` ? 'Removing…' : 'Remove…'}
           </button>
+          {policy?.draft.Credential === target && <CredentialPolicyForm editor={policy} busy={busy}
+            onEdit={draft => { setFeedback(null); setPolicy({...policy, draft, edited: true}); }}
+            onChange={reset => void changePolicy(reset)}/>}
         </li>)}
       </ul>}
     </section>
   </Card>;
+}
+
+function CredentialPolicyForm({editor, busy, onEdit, onChange}: {
+  editor: PolicyEditor; busy: string; onEdit: (draft: CredentialPolicy) => void; onChange: (reset: boolean) => void;
+}) {
+  const {draft, saved, edited} = editor;
+  return <form className="credential-policy-form" onSubmit={event => { event.preventDefault(); onChange(false); }}>
+    <p className="small"><strong>{edited ? 'Unsaved changes.' : saved ? 'Policy saved.' : 'No usage policy saved.'}</strong> A saved policy applies to this Vault name in local Purrmit MCP sessions, including if you add the name again. It blocks manual and unverified use. Allowed sessions still need native approval.</p>
+    {draft.Agent === 'blocked' && <p className="small">Block all overrides the action, limits, and Touch ID setting.</p>}
+    <fieldset className="credential-policy-fields" disabled={!!busy} aria-label={`Usage policy for ${draft.Credential}`}>
+      <label><span className="label">Allowed launcher</span>
+        <select value={draft.Agent} onChange={event => onEdit({...draft, Agent: event.target.value as CredentialPolicy['Agent']})}>
+          <option value="blocked">Block all local MCP use</option>
+          <option value="codex">Verified Codex CLI</option>
+          <option value="claude">Verified Claude Code</option>
+          <option value="either">Either verified launcher</option>
+        </select>
+      </label>
+      <label><span className="label">Allowed action</span>
+        <select value={draft.Action} onChange={event => onEdit({...draft, Action: event.target.value as CredentialPolicy['Action']})}>
+          <option value="openai.models.list">List OpenAI models</option>
+          <option value="api.read">Read a custom HTTPS API</option>
+        </select>
+      </label>
+      <label><span className="label">Max attempts per session</span>
+        <input type="number" required min={1} max={10} step={1} value={draft.Cap || ''}
+          onChange={event => onEdit({...draft, Cap: Number(event.target.value)})}/>
+      </label>
+      <label><span className="label">Max minutes per session</span>
+        <input type="number" required min={1} max={15} step={1} value={draft.Minutes || ''}
+          onChange={event => onEdit({...draft, Minutes: Number(event.target.value)})}/>
+      </label>
+      <label className="credential-policy-touch">
+        <input type="checkbox" checked={draft.RequireTouchID}
+          onChange={event => onEdit({...draft, RequireTouchID: event.target.checked})}/>
+        <span>Require Touch ID in the managed profile</span>
+      </label>
+      <div className="credential-policy-buttons">
+        <button className="btn primary" type="submit">{busy === 'policy-save' ? 'Saving…' : 'Save policy…'}</button>
+        {saved && <button className="btn" type="button" onClick={() => onChange(true)}>
+          {busy === 'policy-reset' ? 'Resetting…' : 'Reset policy…'}
+        </button>}
+      </div>
+    </fieldset>
+  </form>;
 }

@@ -20,6 +20,7 @@ import (
 	"syscall"
 
 	"agent-security/internal/agenthost"
+	"agent-security/internal/credentialpolicy"
 	"agent-security/internal/github"
 	"agent-security/internal/vault"
 	"github.com/wailsapp/wails/v2"
@@ -146,5 +147,10 @@ func (a *App) startVault(ctx context.Context) {
 		promptSecret:  promptCredentialSecret,
 		confirmAPI:    confirmAPICredential,
 		confirmRemove: confirmRemoveCredential,
+	}
+	a.credentialPolicies = &credentialPolicyActions{
+		load:   credentialpolicy.Load,
+		save:   credentialpolicy.Save,
+		remove: credentialpolicy.Remove,
 	}
 }
