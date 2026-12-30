@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { AgentSessions } from './agent-sessions';
 import { AgentProfiles } from './agent-profiles';
 import { Approvals } from './approvals';
+import { AgentOnboarding } from './onboarding';
 import { brokerFlag, call, errorText, scopeText, type AccessProfile, type AppConfig, type Overview, type Preview } from './control';
 import { Badge, Card, Empty, Heading, Icon, Repo } from './ui';
 import { Activity, Profiles, Sessions, Vault, type TransientRead } from './workspace';
@@ -51,6 +52,10 @@ function activeGrant(overview: Overview, id: string) {
 
 function App() {
   const [view, setView] = useState<View>('approvals');
+  const [agentSetup, setAgentSetup] = useState(false);
+  const [agentSetupBusy, setAgentSetupBusy] = useState(false);
+  const setupEntry = useRef<HTMLButtonElement>(null);
+  const restoreSetupFocus = useRef(false);
   const currentView = useRef<View>('approvals');
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [connectionError, setConnectionError] = useState('');
@@ -133,12 +138,20 @@ function App() {
 
   const navigate = useCallback((next: View) => {
     if (next === currentView.current) return;
+    setAgentSetup(false);
     clearRead();
     setFeedback(null);
     currentView.current = next;
     setView(next);
     viewport.current?.scrollTo(0, 0);
   }, [clearRead]);
+
+  useEffect(() => {
+    if (view === 'profiles' && !agentSetup && restoreSetupFocus.current) {
+      restoreSetupFocus.current = false;
+      setupEntry.current?.focus();
+    }
+  }, [view, agentSetup]);
 
   useEffect(() => {
     const review = () => {
@@ -308,7 +321,7 @@ function App() {
       {(Object.keys(views) as View[]).filter(key => views[key].section === name).map(key => <button
         key={key} className={`nav ${view === key ? 'active' : ''}`}
         aria-label={key === 'approvals' && pending.length > 0 ? `Approvals, ${pending.length} pending` : views[key].label}
-        aria-current={view === key ? 'page' : undefined} onClick={() => navigate(key)}>
+        aria-current={view === key ? 'page' : undefined} disabled={agentSetupBusy} onClick={() => navigate(key)}>
         <Icon name={key}/><span className="nav-label">{views[key].label}</span>
         {key === 'approvals' && pending.length > 0 && <span className="count">{pending.length}</span>}
       </button>)}
@@ -340,8 +353,16 @@ function App() {
       <div className="view" ref={viewport}>
         <div className="page">
           <div hidden={view !== 'vault'}><Vault active={view === 'vault'} app={app} policy={overview?.Policy}/></div>
-          {view === 'profiles' && <>
-            <Heading kicker="Reusable limits" title="Profiles"/>
+          {view === 'profiles' && agentSetup && <AgentOnboarding onBusy={setAgentSetupBusy}
+            onClose={() => {
+              restoreSetupFocus.current = true;
+              setAgentSetup(false);
+              viewport.current?.scrollTo(0, 0);
+            }}
+            onSessions={() => navigate('sessions')}/>}
+          {view === 'profiles' && !agentSetup && <>
+            <Heading kicker="Reusable limits" title="Profiles" action={<button ref={setupEntry} className="btn primary" type="button" disabled={agentSetupBusy}
+              onClick={() => { setAgentSetup(true); viewport.current?.scrollTo(0, 0); }}><Icon name="plus"/>Set up an agent</button>}/>
             <AgentProfiles/>
             {!overview && <Card title="GitHub access profiles">
               <p className="sub">{connecting ? 'Connecting to the workspace broker…' : 'Connect to a GitHub workspace broker to manage its access profiles.'}</p>
@@ -356,7 +377,7 @@ function App() {
               <p className="sub">{connecting ? 'Connecting to the workspace broker…' : 'Connect to the workspace broker to view its GitHub records.'}</p>
             </Card>}
           </>}
-          {view === 'vault' || (view !== 'approvals' && !overview) ? null : !overview ? connecting ? <Empty title="Connecting to the broker">Loading workspace policy and receipts.</Empty> :
+          {view === 'vault' || agentSetup || (view !== 'approvals' && !overview) ? null : !overview ? connecting ? <Empty title="Connecting to the broker">Loading workspace policy and receipts.</Empty> :
             setupAvailable ? <WorkspaceSetup starting={starting} error={setupError} start={() => void startOffline()} retry={() => void refresh(true)}/> :
             <Empty title="Broker disconnected">
               <p>{connectionError || 'The access desk could not load the broker.'}</p>

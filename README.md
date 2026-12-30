@@ -203,6 +203,10 @@ In the desktop app, open **Sessions** to see active approvals, including the cre
 
 ### Connect Codex CLI or Claude Code with a saved profile
 
+In the desktop app, choose **Profiles → Set up an agent** for guided setup with a desktop Vault credential. Choose the launcher, select or add a credential, save permissions, and confirm **Connect…** in the native dialog. Then select **Check setup** to inspect the launcher file. For Claude Code, select the same project for both actions. You can run setup without a GitHub workspace broker. Saved credentials, profiles, and launcher entries remain in place if you leave setup.
+
+To configure an agent directly from the saved profiles list, use these steps.
+
 1. [Add a credential in desktop Vault](#store-a-local-credential-in-vault). For OpenAI model listing, use a dedicated OpenAI key beginning with `sk-`.
 2. In **Profiles**, choose **New agent profile**. Enter a unique profile name under the same naming rules as the Vault. Choose **Codex CLI** or **Claude Code**, select the action and credential, and set a cap of 1 to 10 upstream attempts and a lifetime of 1 to 15 minutes. Saving records the profile under `~/.purrmit/profiles` and grants no access. Agent profiles work without a connected workspace.
 3. For a credential added in the desktop Vault, choose **Connect…** on the saved profile. Codex CLI uses `~/.codex/config.toml`, or `config.toml` under an absolute `CODEX_HOME` set in the desktop app’s environment. For Claude Code, choose the project directory to update its `.mcp.json`. Review the profile name, launcher, configuration file and executable path in the native confirmation. The entry contains the absolute path to the running desktop executable and the arguments `["agent", "profile", "NAME"]`. A project may share or commit `.mcp.json`, which will include that local executable path.
