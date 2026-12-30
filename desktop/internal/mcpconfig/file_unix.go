@@ -103,10 +103,31 @@ func updateConfig(path string, merge func([]byte, bool) ([]byte, error)) (bool, 
 	return true, nil
 }
 
+func readConfigPath(path string) ([]byte, bool, error) {
+	dir, err := walkDirectory(filepath.Dir(path))
+	if errors.Is(err, unix.ENOENT) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, ErrUnavailable
+	}
+	defer unix.Close(dir)
+	snapshot, err := readConfig(dir, filepath.Base(path))
+	return snapshot.data, snapshot.exists, err
+}
+
 func openDirectory(path string) (int, error) {
-	dir, err := unix.Open("/", directoryFlags, 0)
+	dir, err := walkDirectory(path)
 	if err != nil {
 		return -1, ErrUnavailable
+	}
+	return dir, nil
+}
+
+func walkDirectory(path string) (int, error) {
+	dir, err := unix.Open("/", directoryFlags, 0)
+	if err != nil {
+		return -1, err
 	}
 	if path == "/" {
 		return dir, nil
@@ -115,7 +136,7 @@ func openDirectory(path string) (int, error) {
 		next, err := unix.Openat(dir, part, directoryFlags, 0)
 		unix.Close(dir)
 		if err != nil {
-			return -1, ErrUnavailable
+			return -1, err
 		}
 		dir = next
 	}

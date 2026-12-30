@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { agentExecutable, agentLabels, connectAgentProfile, createAgentProfile, deleteAgentProfile, errorText, listAgentProfiles, listCredentials, localNamePattern, touchIDAvailable, type AgentProfile, type Agent, type APIMethod } from './control';
+import { agentExecutable, agentLabels, checkAgentProfile, connectAgentProfile, createAgentProfile, deleteAgentProfile, errorText, listAgentProfiles, listCredentials, localNamePattern, touchIDAvailable, type AgentProfile, type Agent, type APIMethod } from './control';
 import { validEndpoint, endpointHint } from './api-endpoint';
 import { Badge, Card, Icon } from './ui';
 
@@ -11,6 +11,7 @@ export function AgentProfiles() {
   const [profileError, setProfileError] = useState('');
   const [credentialError, setCredentialError] = useState('');
   const [feedback, setFeedback] = useState<{message: string; error?: boolean} | null>(null);
+  const [setupFeedback, setSetupFeedback] = useState<{name: string; message: string; error?: boolean} | null>(null);
   const [busy, setBusy] = useState('');
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
@@ -54,6 +55,7 @@ export function AgentProfiles() {
     if (pending.current) return;
     pending.current = true;
     setBusy('list');
+    setSetupFeedback(null);
     setCredentialError('');
     setExecutableError('');
     try {
@@ -115,6 +117,7 @@ export function AgentProfiles() {
     if (pending.current) return;
     pending.current = true;
     setBusy(`remove:${target}`);
+    setSetupFeedback(null);
     setFeedback(null);
     try {
       await deleteAgentProfile(target);
@@ -133,6 +136,7 @@ export function AgentProfiles() {
     if (pending.current) return;
     pending.current = true;
     setBusy(`connect:${profile.Name}`);
+    setSetupFeedback(null);
     setFeedback(null);
     try {
       const added = await connectAgentProfile(profile.Name);
@@ -146,6 +150,33 @@ export function AgentProfiles() {
       const message = errorText(error);
       const canceled = message === 'MCP configuration canceled';
       setFeedback({message: canceled ? 'MCP configuration canceled.' : message, error: !canceled});
+    } finally {
+      pending.current = false;
+      setBusy('');
+    }
+  }
+
+  async function checkSetup(profile: AgentProfile) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(`check:${profile.Name}`);
+    setFeedback(null);
+    setSetupFeedback(null);
+    const claude = profile.Agent === 'claude';
+    const launcher = agentLabels[profile.Agent];
+    const scope = claude ? 'the selected project’s .mcp.json' : 'the Codex CLI config.toml';
+    try {
+      const status = await checkAgentProfile(profile.Name);
+      const messages = {
+        configured: `Configured in ${scope}. Restart or reload ${launcher} if needed.${claude ? ' Enable the project MCP server if prompted.' : ''} This file check cannot verify client approval or activity. See Sessions for recorded activity.`,
+        missing: `No MCP entry in ${scope}. Use Connect for a desktop Vault credential or follow Manual MCP configuration for a CLI-added credential.`,
+        conflict: `The existing MCP entry in ${scope} differs from this desktop app’s setup. Review it against Manual MCP configuration. For a CLI-added credential, confirm the command points to the trusted CLI executable.`,
+      };
+      setSetupFeedback({name: profile.Name, message: messages[status]});
+    } catch (error) {
+      const message = errorText(error);
+      const canceled = message === 'MCP configuration canceled';
+      setSetupFeedback({name: profile.Name, message: canceled ? 'Setup check canceled.' : message, error: !canceled});
     } finally {
       pending.current = false;
       setBusy('');
@@ -268,9 +299,14 @@ export function AgentProfiles() {
             </div>
             <button className="btn" type="button" disabled={!!busy || !!profileError || !executable} aria-label={`Connect agent profile ${profile.Name}`}
               aria-describedby="agent-profile-connect-hint" onClick={() => void connect(profile)}>{busy === `connect:${profile.Name}` ? 'Connecting…' : 'Connect…'}</button>
+            <button className="btn" type="button" disabled={!!busy || !!profileError || !executable} aria-label={`Check setup for ${profile.Name}`}
+              onClick={() => void checkSetup(profile)}>{busy === `check:${profile.Name}` ? 'Checking…' : 'Check setup'}</button>
             <button className="btn danger" type="button" disabled={!!busy || !!profileError} aria-label={`Remove agent profile ${profile.Name}`}
               onClick={() => void remove(profile.Name)}>{busy === `remove:${profile.Name}` ? 'Removing…' : 'Remove…'}</button>
           </div>
+          {setupFeedback?.name === profile.Name && <div className={`feedback profile-feedback${setupFeedback.error ? ' error' : ''}`} role={setupFeedback.error ? 'alert' : 'status'}>
+            <Icon name="info"/><span>{setupFeedback.message}</span>
+          </div>}
           {executable && <ProfileConfig profile={profile} executable={executable}/>}
         </li>)}
       </ul>}

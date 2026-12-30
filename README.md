@@ -202,6 +202,8 @@ In the desktop app, open **Sessions** to see active approvals, including the cre
 
 For manual setup, expand **Manual MCP configuration** and copy the snippet. Add the TOML table to the Codex config or merge the JSON server entry under `mcpServers` in the project’s `.mcp.json`. For a credential added from the CLI, use manual setup and set `command` to the absolute path of the same trusted `bin/purrmit` that added it. Keep the desktop app at a stable path. If it moves, remove the old entry before using Connect again or update the command manually.
 
+Use **Check setup** beside a profile to read the same launcher file used by Connect. For Claude Code, select the project to inspect. The check reports whether the entry matches this desktop executable, is missing, or differs. A manual CLI entry uses a different executable path. The file check cannot verify launcher approval or runtime activity. See **Sessions** for recorded activity.
+
 The desktop’s **Remove…** action deletes the saved permission profile. To remove the launcher entry independently, delete the profile’s table under `mcp_servers` in the Codex config or its property under `mcpServers` in `.mcp.json`, then restart or reload the launcher.
 
 Purrmit checks that the selected signed native launcher is its direct parent. Use the native Claude Code executable for Claude Code profiles. Configure the client to launch Purrmit directly. Individual agents, projects, and conversations share the selected launcher identity. The profile fixes the credential, action, cap, and lifetime, and the first tool call in each MCP session requires native approval.

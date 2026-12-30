@@ -11,6 +11,7 @@ import (
 )
 
 var (
+	errAgentCheckFailed     = errors.New("Could not safely read the launcher configuration. Review the configuration and try again")
 	errAgentConnectCanceled = errors.New("MCP configuration canceled")
 	errAgentConnectDialog   = errors.New("Could not open the native MCP configuration dialog")
 	errAgentConnectPath     = errors.New("Could not locate an absolute launcher configuration path")
@@ -36,37 +37,13 @@ func (a *App) ConnectAgentProfile(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var config, defaultHome string
+	config, defaultHome, err := a.agentConfigPath(profile.Agent)
+	if err != nil {
+		return false, err
+	}
 	launcher := "Codex CLI"
 	if profile.Agent == agentprofile.AgentClaude {
 		launcher = "Claude Code"
-		if a.chooseMCPProject == nil {
-			return false, errAgentConnectDialog
-		}
-		project, err := a.chooseMCPProject()
-		if err != nil {
-			return false, errAgentConnectDialog
-		}
-		if project == "" {
-			return false, errAgentConnectCanceled
-		}
-		if !filepath.IsAbs(project) {
-			return false, errAgentConnectPath
-		}
-		config = filepath.Join(project, ".mcp.json")
-	} else {
-		codexHome := os.Getenv("CODEX_HOME")
-		if codexHome == "" {
-			defaultHome, err = os.UserHomeDir()
-			if err != nil || !filepath.IsAbs(defaultHome) {
-				return false, errAgentConnectPath
-			}
-			codexHome = filepath.Join(defaultHome, ".codex")
-		}
-		if !filepath.IsAbs(codexHome) {
-			return false, errAgentConnectPath
-		}
-		config = filepath.Join(codexHome, "config.toml")
 	}
 	message := fmt.Sprintf("Add the MCP entry for profile %s to %s?\n\nConfiguration file: %q\nPurrmit executable: %q\n\nUse Connect for credentials added in the desktop Vault. For a CLI-added credential, cancel and use the manual configuration. Saving this entry grants no access.", profile.Name, launcher, config, executable)
 	if profile.Agent == agentprofile.AgentClaude {
@@ -104,4 +81,70 @@ func (a *App) ConnectAgentProfile(name string) (bool, error) {
 	default:
 		return false, errAgentConnectFailed
 	}
+}
+
+// CheckAgentProfile reads the launcher entry for the running desktop executable.
+func (a *App) CheckAgentProfile(name string) (string, error) {
+	a.vaultMu.Lock()
+	defer a.vaultMu.Unlock()
+	if a.ctx.Err() != nil {
+		return "", agentprofile.ErrUnavailable
+	}
+	profile, err := agentprofile.Load(name)
+	if err != nil {
+		return "", err
+	}
+	executable, err := a.AgentExecutable()
+	if err != nil {
+		return "", err
+	}
+	config, _, err := a.agentConfigPath(profile.Agent)
+	if err != nil {
+		return "", err
+	}
+	if a.ctx.Err() != nil {
+		return "", agentprofile.ErrUnavailable
+	}
+	current, err := agentprofile.Load(profile.Name)
+	if err != nil || current != profile {
+		return "", errAgentConnectChanged
+	}
+	status, err := mcpconfig.Check(profile.Agent, config, profile.Name, executable)
+	if err != nil {
+		return "", errAgentCheckFailed
+	}
+	return status, nil
+}
+
+func (a *App) agentConfigPath(agent string) (config, defaultHome string, err error) {
+	if agent == agentprofile.AgentClaude {
+		if a.chooseMCPProject == nil {
+			return "", "", errAgentConnectDialog
+		}
+		project, err := a.chooseMCPProject()
+		if err != nil {
+			return "", "", errAgentConnectDialog
+		}
+		if project == "" {
+			return "", "", errAgentConnectCanceled
+		}
+		if !filepath.IsAbs(project) {
+			return "", "", errAgentConnectPath
+		}
+		config = filepath.Join(project, ".mcp.json")
+	} else {
+		codexHome := os.Getenv("CODEX_HOME")
+		if codexHome == "" {
+			defaultHome, err = os.UserHomeDir()
+			if err != nil || !filepath.IsAbs(defaultHome) {
+				return "", "", errAgentConnectPath
+			}
+			codexHome = filepath.Join(defaultHome, ".codex")
+		}
+		if !filepath.IsAbs(codexHome) {
+			return "", "", errAgentConnectPath
+		}
+		config = filepath.Join(codexHome, "config.toml")
+	}
+	return config, defaultHome, nil
 }

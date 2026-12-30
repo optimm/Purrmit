@@ -87,6 +87,7 @@ declare global {
       RevokeAgentSession: (id: string) => Promise<void>;
       ListAgentProfiles: () => Promise<AgentProfile[] | null>;
       CreateAgentProfile: (profile: AgentProfile) => Promise<void>;
+      CheckAgentProfile: (name: string) => Promise<'configured' | 'missing' | 'conflict'>;
       ConnectAgentProfile: (name: string) => Promise<boolean>;
       DeleteAgentProfile: (name: string) => Promise<void>;
       SetupAvailable: () => Promise<boolean>;
@@ -127,6 +128,12 @@ export async function deleteAgentProfile(name: string): Promise<void> {
   const bridge = window.go?.main?.App;
   if (!bridge?.DeleteAgentProfile) throw new Error('Open Purrmit in its native desktop window.');
   await bridge.DeleteAgentProfile(name);
+}
+
+export async function checkAgentProfile(name: string): Promise<'configured' | 'missing' | 'conflict'> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.CheckAgentProfile) throw new Error('Open Purrmit in its native desktop window.');
+  return await bridge.CheckAgentProfile(name);
 }
 
 export async function connectAgentProfile(name: string): Promise<boolean> {

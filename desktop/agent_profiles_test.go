@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -232,6 +233,84 @@ func TestDesktopConnectClaudeRechecksProfileGeneration(t *testing.T) {
 	recreate = false
 	if added, err := app.ConnectAgentProfile(profile.Name); !added || err != nil {
 		t.Fatalf("connect after fresh confirmation = %v, %v", added, err)
+	}
+}
+
+func TestDesktopCheckCodexProfileWithoutVault(t *testing.T) {
+	home := mcpConfigTestDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	profile := agentprofile.Profile{Name: "workspace", Agent: agentprofile.AgentCodex, Credential: "api_key",
+		Action: agentprofile.ActionModelsList, Cap: 2, Minutes: 5}
+	if err := agentprofile.Create(profile); err != nil {
+		t.Fatal(err)
+	}
+	app := newApp("unused", true)
+	t.Cleanup(app.close)
+
+	if status, err := app.CheckAgentProfile(profile.Name); status != "missing" || err != nil {
+		t.Fatalf("check absent entry = %q, %v", status, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".codex")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("check affected default directory: %v", err)
+	}
+
+	override := mcpConfigTestDir(t)
+	t.Setenv("CODEX_HOME", override)
+	config := filepath.Join(override, "config.toml")
+	executable, err := app.AgentExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := fmt.Sprintf("[mcp_servers.workspace]\ncommand = %q\nargs = [\"agent\", \"profile\", \"workspace\"]\n", executable)
+	if err := os.WriteFile(config, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := app.CheckAgentProfile(profile.Name); status != "configured" || err != nil {
+		t.Fatalf("check override = %q, %v", status, err)
+	}
+	if got, err := os.ReadFile(config); string(got) != content || err != nil {
+		t.Fatalf("check changed config: %v", err)
+	}
+
+	t.Setenv("CODEX_HOME", "relative")
+	if status, err := app.CheckAgentProfile(profile.Name); status != "" || err != errAgentConnectPath {
+		t.Fatalf("check relative path = %q, %v", status, err)
+	}
+}
+
+func TestDesktopCheckClaudeRechecksProfileAfterPicker(t *testing.T) {
+	t.Setenv("HOME", mcpConfigTestDir(t))
+	project := mcpConfigTestDir(t)
+	profile := agentprofile.Profile{Name: "workspace", Agent: agentprofile.AgentClaude, Credential: "api_key",
+		Action: agentprofile.ActionModelsList, Cap: 2, Minutes: 5}
+	if err := agentprofile.Create(profile); err != nil {
+		t.Fatal(err)
+	}
+	app := newApp("unused", true)
+	t.Cleanup(app.close)
+	app.chooseMCPProject = func() (string, error) { return "", nil }
+	if status, err := app.CheckAgentProfile(profile.Name); status != "" || err != errAgentConnectCanceled {
+		t.Fatalf("check canceled picker = %q, %v", status, err)
+	}
+	app.chooseMCPProject = func() (string, error) {
+		if err := agentprofile.Delete(profile.Name); err != nil {
+			t.Fatal(err)
+		}
+		if err := agentprofile.Create(profile); err != nil {
+			t.Fatal(err)
+		}
+		return project, nil
+	}
+	if status, err := app.CheckAgentProfile(profile.Name); status != "" || err != errAgentConnectChanged {
+		t.Fatalf("check recreated profile = %q, %v", status, err)
+	}
+	app.chooseMCPProject = func() (string, error) { return project, nil }
+	if status, err := app.CheckAgentProfile(profile.Name); status != "missing" || err != nil {
+		t.Fatalf("check chosen project = %q, %v", status, err)
+	}
+	if _, err := os.Stat(filepath.Join(project, ".mcp.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("check affected project config: %v", err)
 	}
 }
 

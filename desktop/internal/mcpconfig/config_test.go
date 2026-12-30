@@ -86,6 +86,71 @@ func TestInstallCreatesPrivateConfig(t *testing.T) {
 	}
 }
 
+func TestCheckReportsStatusWithoutWriting(t *testing.T) {
+	for _, tt := range []struct{ agent, emptyConfig string }{
+		{"codex", "# user settings\nmodel = 'example'\n"},
+		{"claude", `{"setting":true}`},
+	} {
+		t.Run(tt.agent, func(t *testing.T) {
+			dir := tempDir(t)
+			path := filepath.Join(dir, "config")
+			check := func(executable, want string) {
+				t.Helper()
+				if got, err := Check(tt.agent, path, "profile", executable); got != want || err != nil {
+					t.Fatalf("Check = %q, %v, want %q, nil", got, err, want)
+				}
+			}
+			assertUnchanged := func(content string, before os.FileInfo) {
+				t.Helper()
+				after, err := os.Stat(path)
+				if err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() ||
+					!after.ModTime().Equal(before.ModTime()) || readTestConfig(t, path) != content {
+					t.Fatal("Check changed the config")
+				}
+				entries, err := os.ReadDir(dir)
+				if err != nil || len(entries) != 1 {
+					t.Fatalf("unexpected directory contents: %v, %v", entries, err)
+				}
+			}
+
+			check("/bin/example", "missing")
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatalf("expected no config to be created, got %v", err)
+			}
+			writeConfig(t, path, tt.emptyConfig)
+			before, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("/bin/example", "missing")
+			assertUnchanged(tt.emptyConfig, before)
+
+			if added, err := Install(tt.agent, path, "profile", "/bin/example"); !added || err != nil {
+				t.Fatalf("Install = %v, %v", added, err)
+			}
+			content := readTestConfig(t, path)
+			before, err = os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("/bin/example", "configured")
+			check("/bin/other", "conflict")
+			assertUnchanged(content, before)
+		})
+	}
+}
+
+func TestCheckDoesNotCreateDefaultCodexDir(t *testing.T) {
+	parent := filepath.Join(tempDir(t), ".codex")
+	path := filepath.Join(parent, "config.toml")
+	if status, err := Check("codex", path, "profile", "/bin/example"); status != "missing" || err != nil {
+		t.Fatalf("Check = %q, %v, want missing, nil", status, err)
+	}
+	if _, err := os.Lstat(parent); !os.IsNotExist(err) {
+		t.Fatalf("expected no directory to be created, got %v", err)
+	}
+}
+
 func TestEnsureDefaultCodexDir(t *testing.T) {
 	home := tempDir(t)
 	if err := EnsureDefaultCodexDir(home); err != nil {
@@ -137,6 +202,16 @@ func TestInstallRejectsConflictsAndInvalidConfig(t *testing.T) {
 			if added || err != tt.want {
 				t.Fatalf("Install = %v, %v, want false, %v", added, err, tt.want)
 			}
+			wantStatus, wantErr := "", tt.want
+			if tt.want == ErrConflict {
+				wantStatus, wantErr = "conflict", nil
+			}
+			if tt.name == "TOML inline table" {
+				wantStatus = "missing"
+			}
+			if status, err := Check(tt.agent, path, "profile", "/bin/example"); status != wantStatus || err != wantErr {
+				t.Errorf("Check = %q, %v, want %q, %v", status, err, wantStatus, wantErr)
+			}
 			if got := readTestConfig(t, path); got != tt.content {
 				t.Fatal("config changed on failure")
 			}
@@ -156,16 +231,27 @@ func TestInstallRejectsUnsafePath(t *testing.T) {
 	if err := os.Symlink(dir, dirLink); err != nil {
 		t.Fatal(err)
 	}
+	dangling := filepath.Join(dir, "dangling")
+	if err := os.Symlink(filepath.Join(dir, "absent"), dangling); err != nil {
+		t.Fatal(err)
+	}
 	fifo := filepath.Join(dir, "pipe")
 	if err := unix.Mkfifo(fifo, 0600); err != nil {
 		t.Fatal(err)
 	}
 	oversized := filepath.Join(dir, "oversized")
 	writeConfig(t, oversized, strings.Repeat(" ", maxConfigBytes+1))
-	for _, path := range []string{link, filepath.Join(dirLink, "target"), filepath.Join(dirLink, "missing"), fifo, dir, oversized} {
+	for _, path := range []string{
+		link, filepath.Join(dirLink, "target"), filepath.Join(dirLink, "missing"),
+		dangling, filepath.Join(dangling, "config"), filepath.Join(target, "config"),
+		fifo, dir, oversized,
+	} {
 		added, err := Install("claude", path, "profile", "/bin/example")
 		if added || err != ErrUnavailable {
 			t.Errorf("Install(%q) = %v, %v, want false, %v", filepath.Base(path), added, err, ErrUnavailable)
+		}
+		if status, err := Check("claude", path, "profile", "/bin/example"); status != "" || err != ErrUnavailable {
+			t.Errorf("Check(%q) = %q, %v, want empty status, %v", filepath.Base(path), status, err, ErrUnavailable)
 		}
 	}
 	if got := readTestConfig(t, target); got != "{}" {
@@ -186,6 +272,9 @@ func TestInstallRejectsInvalidArguments(t *testing.T) {
 	for _, tt := range tests {
 		if added, err := Install(tt.agent, tt.path, tt.name, tt.executable); added || err != ErrInvalid {
 			t.Errorf("Install(%+v) = %v, %v", tt, added, err)
+		}
+		if status, err := Check(tt.agent, tt.path, tt.name, tt.executable); status != "" || err != ErrInvalid {
+			t.Errorf("Check(%+v) = %q, %v", tt, status, err)
 		}
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
