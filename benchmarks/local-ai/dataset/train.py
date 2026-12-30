@@ -68,6 +68,10 @@ def parse_args(argv=None):
     parser.add_argument("--learning-rates", nargs="+", default=["0.00001"],
                         help="space- or comma-separated learning rates")
     parser.add_argument("--ranks", nargs="+", default=["4"], help="space- or comma-separated LoRA ranks")
+    parser.add_argument("--scenario-balanced", action="store_true",
+                        help="stratify extraction validation and optimizer updates by scenario category")
+    parser.add_argument("--enriched-extraction", action="store_true",
+                        help="use the enriched extraction optimizer data with canonical training-split validation")
     parser.add_argument("--dry-run", action="store_true", help="estimate work without loading MLX or creating a run")
     parser.add_argument("--allow-battery", action="store_true")
     parser.add_argument("--max-battery-minutes", type=positive_int, default=DEFAULT_BATTERY_MINUTES)
@@ -77,6 +81,8 @@ def parse_args(argv=None):
     args.ranks = sweep_values(parser, args.ranks, positive_int)
     if args.steps is None and args.epochs is None:
         args.steps = 200
+    if args.task != "extraction" and (args.scenario_balanced or args.enriched_extraction):
+        parser.error("--scenario-balanced and --enriched-extraction require --task extraction")
     if args.validation_size < MIN_VALIDATION_ROWS[args.task]:
         parser.error(f"--validation-size must be at least {MIN_VALIDATION_ROWS[args.task]} for {args.task}")
     if not 0 <= args.seed <= 2**32 - 1:
@@ -95,24 +101,37 @@ def parse_args(argv=None):
 
 
 def make_plan(args):
-    with TRAINING_METADATA.open(encoding="utf-8") as stream:
-        task_rows = sum(json.loads(line)["task"] == args.task for line in stream)
-    optimizer_rows_upper_bound = task_rows - args.validation_size
-    if optimizer_rows_upper_bound < MIN_VALIDATION_ROWS[args.task]:
-        raise ValueError(f"{args.task} has {task_rows} rows and needs an optimizer row in every stratum")
-    steps = args.steps if args.steps is not None else args.epochs * optimizer_rows_upper_bound
-    checks = 1 + (steps + args.eval_every - 1) // args.eval_every
     trials = [
         dict(id=f"trial-{index:03d}", status="pending", config=dict(
             task=args.task, steps=args.steps, epochs=args.epochs, eval_every=args.eval_every,
             validation_size=args.validation_size, patience=args.patience or None, seed=args.seed,
-            learning_rate=rate, rank=rank,
+            learning_rate=rate, rank=rank, scenario_balanced=args.scenario_balanced,
+            enriched_extraction=args.enriched_extraction,
         ))
         for index, (rate, rank) in enumerate(product(args.learning_rates, args.ranks), start=1)
     ]
+    audit = {}
+    if args.scenario_balanced or args.enriched_extraction:
+        from training_engine import TrialConfig, prepare_training_data, scenario_counts, training_interval_counts
+
+        config = TrialConfig(output=Path("unused"), **trials[0]["config"])
+        optimizer, validation, source = prepare_training_data(config)
+        task_rows = len(optimizer) + len(validation)
+        audit["training_source"] = source
+    else:
+        with TRAINING_METADATA.open(encoding="utf-8") as stream:
+            task_rows = sum(json.loads(line)["task"] == args.task for line in stream)
+    optimizer_rows_upper_bound = task_rows - args.validation_size
+    if optimizer_rows_upper_bound < MIN_VALIDATION_ROWS[args.task]:
+        raise ValueError(f"{args.task} has {task_rows} rows and needs an optimizer row in every stratum")
+    steps = args.steps if args.steps is not None else args.epochs * optimizer_rows_upper_bound
+    if args.scenario_balanced:
+        audit.update(validation_scenario_counts=scenario_counts(validation),
+                     training_intervals=training_interval_counts(optimizer, config, steps))
+    checks = 1 + (steps + args.eval_every - 1) // args.eval_every
     eval_seconds = checks * args.validation_size * BASE_SECONDS_PER_CASE[args.task]
     return dict(task_rows=task_rows, optimizer_rows_upper_bound=optimizer_rows_upper_bound, steps=steps,
-                checks=checks, eval_seconds=eval_seconds, trials=trials)
+                checks=checks, eval_seconds=eval_seconds, trials=trials, **audit)
 
 
 def print_plan(args, plan):
@@ -126,6 +145,11 @@ def print_plan(args, plan):
           f"{plan['eval_seconds'] / 60:.1f} min of that from generation, "
           f"{per_trial_seconds * trials / 60:.1f} min total before early stopping. "
           "Model verification, tokenization and setup are additional.", flush=True)
+    if args.scenario_balanced:
+        print(f"Validation scenario counts: {json.dumps(plan['validation_scenario_counts'])}", flush=True)
+        for interval in plan["training_intervals"]:
+            print(f"Optimizer steps {interval['start_step']}-{interval['end_step']}: "
+                  f"{json.dumps(interval['scenario_counts'])}", flush=True)
 
 
 @contextmanager
@@ -153,7 +177,8 @@ def trial_worker(run_path, trial_id):
             raise KeyboardInterrupt("training supervisor exited")
 
     run_trial(TrialConfig(output=run_path / trial_id, **trial["config"]),
-              check_resources=check_supervisor, progress=lambda message: print(message, flush=True))
+              check_resources=check_supervisor, progress=lambda message: print(message, flush=True),
+              expected_source=state.get("training_source"))
 
 
 def supervise_trial(run_path, trial_id, lock, guard):
@@ -192,6 +217,8 @@ def run(args, plan, guard, lock):
         power=dict(allow_battery=args.allow_battery, max_battery_minutes=args.max_battery_minutes,
                    min_battery_percent=args.min_battery_percent),
     )
+    if "training_source" in plan:
+        state["training_source"] = plan["training_source"]
     json_output(run_path / "run.json", state)
     print(f"Run directory: {run_path}", flush=True)
     started = time.monotonic()

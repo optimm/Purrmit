@@ -104,6 +104,45 @@ class TrainingDatasetTests(unittest.TestCase):
         sources = {index for group in training.WHEN2CALL.values() for index in group}
         self.assertEqual(pattern_sources, {f"nvidia/When2Call/train_sft/train/{index}" for index in sources})
 
+    def test_enriched_extraction_preserves_order_counts_and_independent_labels(self):
+        enriched = training.catalog_rows(training.DEFAULT_SEED, enrich_extraction=True)
+        self.assertEqual(len(enriched), len(self.rows))
+        prompts = {training.normalize(row["messages"][1]["content"]) for row, _ in enriched}
+        self.assertEqual(len(prompts), len(enriched))
+        self.assertFalse(prompts & training.excluded_prompts())
+        revised = set()
+        for (before, old_meta), (after, meta) in zip(self.rows, enriched):
+            self.assertEqual((old_meta["id"], old_meta["task"], old_meta["category"]),
+                             (meta["id"], meta["task"], meta["category"]))
+            category = meta["category"]
+            if meta["task"] != "extraction" or category not in training.EXTRACTION_ENRICHED_CATEGORIES:
+                self.assertEqual((before, old_meta), (after, meta))
+                continue
+            revised.add(category)
+            system, user, assistant = after["messages"]
+            self.assertEqual(system, before["messages"][0])
+            self.assertNotEqual(user, before["messages"][1])
+            self.assertNotIn("pattern_source", meta)
+            answer = json.loads(assistant["content"])
+            nulls = {field for field, value in answer.items() if value is None}
+            if category in ("missing_multiple", "denial_with_missing_details"):
+                self.assertIn(len(nulls), (2, 3))
+            elif category in training.EXTRACTION_HTTP_GAPS or category == "expanded_scope":
+                self.assertEqual(nulls, {"action"})
+                if category == "missing_url":
+                    self.assertNotIn("https://", user["content"])
+                elif category == "missing_method":
+                    self.assertNotRegex(user["content"], r"\b(?:GET|HEAD)\b")
+                elif category == "missing_scope":
+                    self.assertNotRegex(user["content"], r"\b(?:state field|HTTP status)\b")
+            else:
+                self.assertEqual(nulls, {category.split("_", 1)[1]})
+            if answer["agent"] is not None:
+                self.assertIn(training.v1.AGENTS[training.AGENT_IDS.index(answer["agent"])], user["content"])
+            if answer["alias"] is not None:
+                self.assertIn(answer["alias"], user["content"])
+        self.assertEqual(revised, training.EXTRACTION_ENRICHED_CATEGORIES)
+
     def test_generation_and_metadata_are_reproducible(self):
         with TemporaryDirectory() as first, TemporaryDirectory() as second:
             first, second = Path(first), Path(second)

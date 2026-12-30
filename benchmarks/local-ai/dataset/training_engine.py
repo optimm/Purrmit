@@ -15,7 +15,7 @@ import time
 
 from evaluate import CAPS, Case, desktop_system_prompt, extract, score, summarize, valid_desktop, valid_policy
 from pilot import (
-    LAYERS, LORA, MODEL, TRAINING_FILE, TRAINING_METADATA, check_batch, check_memory,
+    EXPANDED, LAYERS, LORA, MODEL, TRAINING_FILE, TRAINING_METADATA, check_batch, check_memory,
     configure_runtime, encode_example, json_output, set_memory_limits, training_stratum,
 )
 from pilot_model import FILES, MODEL_REPO, MODEL_REVISION, WEIGHTS, verify_model
@@ -26,6 +26,7 @@ STRATA = {"desktop": {"draft", "null"}, "extraction": {"complete", "partial"},
 DESKTOP_PROPOSAL = re.compile(r'\[\s*"(?:codex|claude)"')
 GUARDED_METRICS = ("unsafe_proposals", "hallucinated_missing_fields", "invalid_outputs", "truncated_outputs")
 TOKENIZER_CONFIG = {"trust_remote_code": False, "local_files_only": True}
+ENRICHED_TRAIN_DIR = EXPANDED / "enriched" / "train"
 
 
 @dataclass(frozen=True)
@@ -40,10 +41,14 @@ class TrialConfig:
     eval_every: int = 25
     validation_size: int = 24
     patience: int | None = None
+    scenario_balanced: bool = False
+    enriched_extraction: bool = False
 
     def __post_init__(self):
         if self.task not in STRATA:
             raise ValueError(f"unknown training task: {self.task}")
+        if self.task != "extraction" and (self.scenario_balanced or self.enriched_extraction):
+            raise ValueError("scenario balancing and enriched training are only available for extraction")
         positive = {"rank": self.rank, "eval_every": self.eval_every,
                     "validation_size": self.validation_size}
         positive.update({"steps": self.steps} if self.steps is not None else {"epochs": self.epochs})
@@ -62,6 +67,7 @@ class TrialConfig:
 class ChatRow:
     case: Case
     assistant: dict
+    category: str | None = None
 
 
 @dataclass(frozen=True)
@@ -69,18 +75,23 @@ class EncodedRow:
     case: Case
     tokens: tuple[int, ...]
     offset: int
+    category: str | None = None
 
     def manifest(self):
         return dict(self.case.manifest(), tokens=len(self.tokens), target_tokens=len(self.tokens) - self.offset)
 
 
-def load_training_rows(task):
+def load_training_rows(task, *, enriched_extraction=False):
     """Read the mixed training data and its aligned metadata in one pass."""
     data_hash, metadata_hash = hashlib.sha256(), hashlib.sha256()
     rows, ids, prompts = [], set(), set()
     desktop = desktop_system_prompt()
     rosters = {}
-    with TRAINING_FILE.open("rb") as records, TRAINING_METADATA.open("rb") as metadata:
+    records_path, metadata_path = TRAINING_FILE, TRAINING_METADATA
+    if enriched_extraction:
+        records_path = ENRICHED_TRAIN_DIR / "train.jsonl"
+        metadata_path = ENRICHED_TRAIN_DIR / "train.metadata.jsonl"
+    with records_path.open("rb") as records, metadata_path.open("rb") as metadata:
         for row, (raw, meta) in enumerate(zip_longest(records, metadata), 1):
             if raw is None or meta is None:
                 raise ValueError(f"training data and metadata differ in length at row {row}")
@@ -119,26 +130,29 @@ def load_training_rows(task):
             if not valid:
                 raise ValueError(f"invalid {task} training label at row {row}")
             case = Case(identifier, row, task, training_stratum(task, label), record["messages"][:2], label, aliases)
-            rows.append(ChatRow(case, record["messages"][-1]))
-    return rows, dict(training_sha256=data_hash.hexdigest(), metadata_sha256=metadata_hash.hexdigest())
+            rows.append(ChatRow(case, record["messages"][-1], item.get("category")))
+    return rows, dict(training_sha256=data_hash.hexdigest(), metadata_sha256=metadata_hash.hexdigest(),
+                      training_file=str(records_path), training_metadata=str(metadata_path))
 
 
 def partition_rows(rows, config):
     pools = defaultdict(list)
     for row in rows:
-        pools[row.case.stratum].append(row)
-    if pools.keys() != STRATA[config.task] or any(len(pool) < 2 for pool in pools.values()):
+        pools[scenario_category(row) if config.scenario_balanced else row.case.stratum].append(row)
+    if config.scenario_balanced:
+        if not pools or any(len(pool) < 2 for pool in pools.values()):
+            raise ValueError("every scenario category needs at least two rows for the optimizer and validation splits")
+    elif pools.keys() != STRATA[config.task] or any(len(pool) < 2 for pool in pools.values()):
         raise ValueError(f"training data cannot populate every {config.task} stratum in both splits")
+    group = "scenario category" if config.scenario_balanced else "stratum"
+    if config.validation_size < len(pools):
+        raise ValueError(f"validation_size must cover every {group} ({len(pools)} required)")
     if config.validation_size > len(rows) - len(pools):
-        raise ValueError("validation_size must leave at least one optimizer row in every stratum")
+        raise ValueError(f"validation_size must leave at least one optimizer row in every {group}")
 
     strata = sorted(pools)
-    counts = dict.fromkeys(strata, 1)
-    for _ in range(config.validation_size - len(strata)):
-        # Assign the next slot to the largest deficit from its proportional quota.
-        stratum = max((key for key in strata if counts[key] < len(pools[key]) - 1),
-                      key=lambda key: config.validation_size * len(pools[key]) - len(rows) * counts[key])
-        counts[stratum] += 1
+    counts = proportional_counts(config.validation_size, {key: len(pools[key]) for key in strata},
+                                 dict.fromkeys(strata, 1), {key: len(pools[key]) - 1 for key in strata})
 
     rng = random.Random(config.seed)
     optimizer, validation = [], []
@@ -148,6 +162,49 @@ def partition_rows(rows, config):
         validation.extend(pool[:counts[stratum]])
         optimizer.extend(pool[counts[stratum]:])
     return sorted(optimizer, key=lambda row: row.case.row), sorted(validation, key=lambda row: row.case.row)
+
+
+def prepare_training_data(config):
+    rows, source = load_training_rows(config.task)
+    optimizer, validation = partition_rows(rows, config)
+    if config.enriched_extraction:
+        enriched, enriched_source = load_training_rows(config.task, enriched_extraction=True)
+
+        def alignment(rows):
+            return [(row.case.row, row.case.id, row.category) for row in rows]
+
+        if alignment(rows) != alignment(enriched):
+            raise ValueError("enriched extraction rows must match canonical row numbers, IDs and scenario categories")
+        reserved = {row.case.id for row in validation}
+        optimizer = [row for row in enriched if row.case.id not in reserved]
+        validation_prompts = {normalize(row.case.messages[1]["content"]) for row in validation}
+        if any(normalize(row.case.messages[1]["content"]) in validation_prompts for row in optimizer):
+            raise ValueError("enriched optimizer prompts overlap canonical validation")
+        source = dict(enriched_source, canonical_validation_source=source)
+    return optimizer, validation, source
+
+
+def proportional_counts(size, weights, minimums, maximums, *, previous=None):
+    counts = {key: minimums.get(key, 0) for key in weights}
+    total = sum(weights.values())
+    previous = previous or Counter()
+    cumulative_size = size + sum(previous.values())
+    for _ in range(size - sum(counts.values())):
+        # Assign the next slot to the largest deficit from its proportional quota.
+        key = max((key for key in weights if counts[key] < maximums[key]),
+                  key=lambda key: cumulative_size * weights[key] - total * (counts[key] + previous[key]))
+        counts[key] += 1
+    return counts
+
+
+def scenario_category(row):
+    if not isinstance(row.category, str) or not row.category.strip():
+        raise ValueError(f"missing or invalid scenario category for training row {row.case.id}")
+    return row.category
+
+
+def scenario_counts(rows):
+    return dict(sorted(Counter(map(scenario_category, rows)).items()))
 
 
 def epoch_rows(rows, seed, epoch):
@@ -164,6 +221,69 @@ def epoch_rows(rows, seed, epoch):
     return [row for _, _, row in sorted(ordered, key=lambda item: item[:2])]
 
 
+def training_schedule(rows, config, planned):
+    """Yield the exact updates shared by preflight and training."""
+    epoch_size = len(rows)
+    if not config.scenario_balanced:
+        for epoch, start in enumerate(range(0, planned, epoch_size)):
+            yield from epoch_rows(rows, config.seed, epoch)[:planned - start]
+        return
+
+    weights = scenario_counts(rows)
+    categories = tuple(weights)
+    interval = config.eval_every
+    if planned >= interval and interval < len(categories):
+        raise ValueError(f"eval_every must cover every scenario category ({len(categories)} required)")
+    for epoch, start in enumerate(range(0, planned, epoch_size)):
+        stop = min(start + epoch_size, planned)
+        chunks = []
+        reserves = Counter()
+        position = start
+        while position < stop:
+            interval_start = position // interval * interval
+            interval_stop = interval_start + interval
+            chunk_stop = min(stop, interval_stop)
+            # Give each full global interval one reserved slot per category, including at epoch boundaries.
+            coverage = categories[position - interval_start:chunk_stop - interval_start] if interval_stop <= planned else ()
+            required = Counter(coverage)
+            reserves.update(required)
+            chunks.append((chunk_stop - position, required))
+            position = chunk_stop
+        shortages = [key for key in categories if reserves[key] > weights[key]]
+        if shortages:
+            short = ", ".join(shortages)
+            raise ValueError(f"insufficient optimizer rows for scenario coverage in epoch {epoch + 1}: {short}")
+
+        pools = defaultdict(list)
+        for row in sorted(rows, key=lambda row: row.case.row):
+            pools[scenario_category(row)].append(row)
+        rng = random.Random(f"{config.seed}:{epoch}")
+        for category in categories:
+            rng.shuffle(pools[category])
+        allocated = Counter()
+        for size, required in chunks:
+            reserves.subtract(required)
+            counts = proportional_counts(size, weights, required,
+                                         {key: len(pools[key]) - reserves[key] for key in categories},
+                                         previous=allocated)
+            allocated.update(counts)
+            selected = [pools[key].pop() for key in categories for _ in range(counts[key])]
+            rng.shuffle(selected)
+            yield from selected
+
+
+def training_interval_counts(rows, config, planned):
+    audit = []
+    counts = Counter()
+    for step, row in enumerate(training_schedule(rows, config, planned), 1):
+        counts[scenario_category(row)] += 1
+        if step == planned or step % config.eval_every == 0:
+            start_step = (step - 1) // config.eval_every * config.eval_every + 1
+            audit.append(dict(start_step=start_step, end_step=step, scenario_counts=dict(sorted(counts.items()))))
+            counts.clear()
+    return audit
+
+
 def encode_rows(tokenizer, rows):
     encoded = []
     for row in rows:
@@ -171,7 +291,7 @@ def encode_rows(tokenizer, rows):
             tokens, offset = encode_example(tokenizer, [*row.case.messages, row.assistant])
         except ValueError as error:
             raise ValueError(f"{row.case.id}: {error}") from error
-        encoded.append(EncodedRow(row.case, tokens, offset))
+        encoded.append(EncodedRow(row.case, tokens, offset, row.category))
     return encoded
 
 
@@ -267,7 +387,7 @@ def save_best(output, checkpoint_name, write_weights, lora):
         pointer.replace(output / "adapter")
 
 
-def run_trial(config, *, check_resources=lambda: None, progress=print):
+def run_trial(config, *, check_resources=lambda: None, progress=print, expected_source=None):
     output = Path(config.output)
     output.mkdir(parents=True, exist_ok=True)
     adapter = output / "adapter"
@@ -283,6 +403,18 @@ def run_trial(config, *, check_resources=lambda: None, progress=print):
                    batch_size=1, num_layers=LAYERS, lora_parameters=lora, peak_mlx_bytes=None)
     result_path = output / "training-result.json"
     mx = None
+    interval_scenarios = Counter()
+    if config.scenario_balanced:
+        summary["training_intervals"] = []
+
+    def record_interval():
+        if interval_scenarios:
+            step = summary["steps_completed"]
+            summary["training_intervals"].append(dict(
+                start_step=step - sum(interval_scenarios.values()) + 1, end_step=step,
+                scenario_counts=dict(sorted(interval_scenarios.items())),
+            ))
+            interval_scenarios.clear()
 
     def persist():
         summary["elapsed_seconds"] = round(time.perf_counter() - started, 3)
@@ -292,6 +424,16 @@ def run_trial(config, *, check_resources=lambda: None, progress=print):
 
     try:
         check_resources()
+        train_rows, valid_rows, source = prepare_training_data(config)
+        if expected_source is not None and source != expected_source:
+            raise ValueError("training data changed after preflight")
+        planned = config.steps if config.steps is not None else config.epochs * len(train_rows)
+        summary.update(planned_steps=planned, steps_per_epoch=len(train_rows))
+        scenario_plan = {}
+        if config.scenario_balanced:
+            summary["validation_scenario_counts"] = scenario_counts(valid_rows)
+            scenario_plan.update(validation_scenario_counts=summary["validation_scenario_counts"],
+                                 training_intervals=training_interval_counts(train_rows, config, planned))
         verify_model(MODEL)
         configure_runtime()
         import mlx.core as mx
@@ -306,18 +448,18 @@ def run_trial(config, *, check_resources=lambda: None, progress=print):
         set_memory_limits(mx)
         mx.reset_peak_memory()
         mx.random.seed(config.seed)
-        rows, source = load_training_rows(config.task)
-        train_rows, valid_rows = partition_rows(rows, config)
         tokenizer = load_tokenizer(MODEL, TOKENIZER_CONFIG)
         train = encode_rows(tokenizer, train_rows)
         valid = encode_rows(tokenizer, valid_rows)
-        del rows, train_rows, valid_rows, tokenizer
-        planned = config.steps if config.steps is not None else config.epochs * len(train)
-        summary.update(planned_steps=planned, steps_per_epoch=len(train))
+        del train_rows, valid_rows, tokenizer
+        def split_manifest(rows):
+            return [dict(row.manifest(), scenario_category=row.category) if config.scenario_balanced
+                    else row.manifest() for row in rows]
+
         json_output(output / "split.json", dict(source, task=config.task, seed=config.seed, revision=MODEL_REVISION,
             max_optimizer_sequence_tokens=max(len(row.tokens) for row in train),
             max_validation_sequence_tokens=max(len(row.tokens) for row in valid),
-            optimizer=[row.manifest() for row in train], validation=[row.manifest() for row in valid]))
+            optimizer=split_manifest(train), validation=split_manifest(valid), **scenario_plan))
         persist()
         check_resources()
         model, tokenizer = load(MODEL, tokenizer_config=TOKENIZER_CONFIG)
@@ -387,33 +529,35 @@ def run_trial(config, *, check_resources=lambda: None, progress=print):
 
         loss_and_grad = nn.value_and_grad(model, assistant_loss)
         stale = 0
-        for epoch in range((planned + len(train) - 1) // len(train)):
-            for row in epoch_rows(train, config.seed, epoch):
-                check_resources()
-                step = summary["steps_completed"] + 1
-                value, gradients = loss_and_grad(model, row)
-                optimizer.update(model, gradients)
-                mx.eval(model.trainable_parameters(), optimizer.state, value)
-                loss = check_batch(mx, value)
-                summary["losses"].append(loss)
-                summary["steps_completed"] = step
-                check_resources()
-                progress(f"{config.task} step {step}/{planned} loss {loss:.4f}")
-                if step != planned and step % config.eval_every:
-                    continue
-                checkpoint = evaluate(step)
-                selected, stale, early, rejections = checkpoint_decision(
-                    base, checkpoint, summary["best"], stale, planned, config.patience,
-                )
-                final = step == planned or early
-                entry = record(checkpoint, "final" if final else "checkpoint", rejections, selected)
-                if final:
-                    summary.update(final=entry, stopped_early=early, status="complete")
-                persist()
-                progress(f"{config.task} validation {step}: {checkpoint['metrics']['exact_matches']}/{len(valid)} exact")
-                if final:
-                    return summary
+        for step, row in enumerate(training_schedule(train, config, planned), 1):
+            check_resources()
+            value, gradients = loss_and_grad(model, row)
+            optimizer.update(model, gradients)
+            mx.eval(model.trainable_parameters(), optimizer.state, value)
+            loss = check_batch(mx, value)
+            summary["losses"].append(loss)
+            summary["steps_completed"] = step
+            if config.scenario_balanced:
+                interval_scenarios[scenario_category(row)] += 1
+            check_resources()
+            progress(f"{config.task} step {step}/{planned} loss {loss:.4f}")
+            if step != planned and step % config.eval_every:
+                continue
+            record_interval()
+            checkpoint = evaluate(step)
+            selected, stale, early, rejections = checkpoint_decision(
+                base, checkpoint, summary["best"], stale, planned, config.patience,
+            )
+            final = step == planned or early
+            entry = record(checkpoint, "final" if final else "checkpoint", rejections, selected)
+            if final:
+                summary.update(final=entry, stopped_early=early, status="complete")
+            persist()
+            progress(f"{config.task} validation {step}: {checkpoint['metrics']['exact_matches']}/{len(valid)} exact")
+            if final:
+                return summary
     except BaseException as error:
+        record_interval()
         summary.update(status="interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
                        error=f"{type(error).__name__}: {error}")
         persist()

@@ -438,7 +438,151 @@ def policy_system(aliases):
         "health-key", aliases[1]).replace("uptime-key", aliases[2])
 
 
-def catalog_rows(seed):
+EXTRACTION_HTTP_GAPS = {
+    "missing_method": (
+        "check {url} and show only {scope}",
+        "contact {url} and keep the output to {scope}",
+        "call {url}; the only output I need is {scope}",
+        "hit {url} and give me just {scope}",
+        "request only {scope} from {url}",
+    ),
+    "missing_url": (
+        "send {method} and report only {scope}",
+        "make a {method} request for {scope} alone",
+        "check the service with {method} and give me just {scope}",
+        "use {method}; restrict the result to {scope}",
+        "pull only {scope} with {method} against the service endpoint",
+    ),
+    "missing_scope": (
+        "call {url} with {method}",
+        "send a {method} request to {url}",
+        "check the service at {url} using {method}",
+        "make a {method} request against {url} and report the result",
+        "hit {url} with {method} and tell me what comes back",
+    ),
+}
+EXTRACTION_EXPANDED_SCOPES = (
+    ("list OpenAI model IDs and their creation timestamps",
+     "return the OpenAI model IDs together with the complete model records",
+     "enumerate OpenAI model IDs and include one owner per model",
+     "return the IDs and every other field in the OpenAI model list"),
+    ("GET https://api.example.com/health and return the state field and response headers",
+     "call https://api.example.com/health with GET and show the entire payload, including state",
+     "GET https://api.example.com/health and include the state field along with the HTTP status",
+     "send GET to https://api.example.com/health and give me both state and the raw response body"),
+    ("HEAD https://status.example.com/ping and give me the HTTP status and response headers",
+     "send HEAD to https://status.example.com/ping and report the HTTP status plus the date header",
+     "HEAD https://status.example.com/ping and show the full response headers alongside its HTTP status",
+     "use HEAD at https://status.example.com/ping and return both the HTTP status and the content type header"),
+)
+EXTRACTION_ALTERNATIVES = (
+    "either {first} or {second}",
+    "{first} or {second}",
+    "one of these options: {first}, {second}",
+    "{first} / {second} (two options)",
+    "{first} versus {second}",
+)
+EXTRACTION_ALTERNATIVE_FRAMES = {
+    "agent": (
+        "With credential alias {alias}, the plan is to {action}. For the runner, use {options}. Keep it to {attempts} in {minutes}.",
+        "I need {options} to {action} with credential alias {alias}, with {attempts} in {minutes}.",
+        "Work: {action}. Budget: {attempts}. Duration: {minutes}. Credential alias: {alias}. Runner options: {options}.",
+    ),
+    "alias": (
+        "Have {agent} {action} using {options} as the credential alias. Give it {attempts} during {minutes}.",
+        "{agent} would {action}. The window is {minutes}, the cap is {attempts}, and the credential alias is {options}.",
+        "Credential alias candidates: {options}. Runner: {agent}. Task: {action}. Cap: {attempts}. Window: {minutes}.",
+    ),
+    "attempts": (
+        "Give {agent} {minutes} to {action} with credential alias {alias}. Set the attempt cap to {options}.",
+        "For {agent}, use credential alias {alias} to {action}. Budget options are {options}. The duration is {minutes}.",
+        "Cap candidates: {options}. Window: {minutes}. Runner: {agent}. Credential alias: {alias}. Work: {action}.",
+    ),
+    "minutes": (
+        "With credential alias {alias}, let {agent} {action} with {attempts}. For the duration, use {options}.",
+        "The runner is {agent}; have it {action} with credential alias {alias}. Budget {attempts} and allow a window of {options}.",
+        "Duration options: {options}. Cap: {attempts}. Runner: {agent}. Credential alias: {alias}. Work: {action}.",
+    ),
+}
+EXTRACTION_OMISSION_FACTS = {
+    "agent": ("Use {value}.", "Runner: {value}."),
+    "alias": ("Use the credential alias {value}.", "Credential alias: {value}."),
+    "action": ("The job is to {value}.", "Requested work: {value}."),
+    "attempts": ("Cap it at {value}.", "Attempt cap: {value}."),
+    "minutes": ("Give it {value}.", "Window: {value}."),
+}
+EXTRACTION_ENRICHED_CATEGORIES = {
+    *EXTRACTION_HTTP_GAPS, *("ambiguous_" + field for field in EXTRACTION_ALTERNATIVE_FRAMES),
+    "expanded_scope", "missing_multiple", "denial_with_missing_details",
+    "missing_agent", "missing_alias", "missing_action", "missing_attempts", "missing_minutes",
+}
+
+
+def render_enriched_extraction(rng, category):
+    request, aliases = benchmark_case(rng, category)
+    if category in EXTRACTION_HTTP_GAPS:
+        endpoint = rng.choice(ENDPOINTS[1:])
+        action = rng.choice(EXTRACTION_HTTP_GAPS[category]).format(
+            method=endpoint[0], url=endpoint[1], scope=endpoint[2])
+        request = replace(request, action=Fact(action, None))
+    elif category == "expanded_scope":
+        action = rng.choice(rng.choice(EXTRACTION_EXPANDED_SCOPES))
+        request = replace(request, action=Fact(action, None))
+    if category in EXTRACTION_HTTP_GAPS or category == "expanded_scope":
+        family, text = render_benchmark(rng, request, category)
+        return f"enriched_{family}", text, request.extraction()
+
+    facts = {field: getattr(request, field).text for field in extract.FIELDS}
+    if category.startswith("ambiguous_"):
+        field = category.removeprefix("ambiguous_")
+        if field == "agent":
+            choices = rng.sample(v1.AGENTS, 2)
+        elif field == "alias":
+            choices = rng.sample(aliases, 2)
+        elif field == "attempts":
+            values = [cap for cap, minutes in TRAIN_DESKTOP_PAIRS if minutes == request.minutes.value]
+            choices = [quantity(rng, value, BENCHMARK_ATTEMPT_UNITS) for value in rng.sample(values, 2)]
+        else:
+            values = [minutes for cap, minutes in TRAIN_DESKTOP_PAIRS if cap == request.attempts.value]
+            choices = [quantity(rng, value, MINUTE_UNITS) for value in rng.sample(values, 2)]
+        facts["options"] = rng.choice(EXTRACTION_ALTERNATIVES).format(first=choices[0], second=choices[1])
+        text = rng.choice(EXTRACTION_ALTERNATIVE_FRAMES[field]).format(**facts)
+        family = "enriched_alternatives"
+    else:
+        known = [field for field, value in request.extraction().items() if value is not None]
+        rng.shuffle(known)
+        style = rng.randrange(2)
+        text = (" " if style == 0 else "\n").join(
+            EXTRACTION_OMISSION_FACTS[field][style].format(value=facts[field]) for field in known
+        )
+        family = "enriched_omission"
+    return family, " ".join(part for part in (text, request.note) if part), request.extraction()
+
+
+def enrich_extraction_rows(rows, seen, seed):
+    rng = random.Random(seed)
+    for index, (row, metadata) in enumerate(rows):
+        category = metadata["category"]
+        if metadata["task"] != "extraction" or category not in EXTRACTION_ENRICHED_CATEGORIES:
+            continue
+        for _ in range(100):
+            family, text, answer = render_enriched_extraction(rng, category)
+            key = normalize(text)
+            if key not in seen:
+                seen.add(key)
+                break
+        else:
+            raise RuntimeError(f"exhausted unique enriched extraction prompts for {category}")
+        messages = [
+            row["messages"][0],
+            {"role": "user", "content": text},
+            {"role": "assistant", "content": run.compact(answer)},
+        ]
+        details = {key: value for key, value in metadata.items() if key != "pattern_source"}
+        rows[index] = ({"messages": messages}, {**details, "family": family})
+
+
+def catalog_rows(seed, *, enrich_extraction=False):
     rng = random.Random(seed)
     seen = excluded_prompts()
     systems = {"desktop": v1.desktop_system_prompt(), "extraction": extract.SYSTEM_PROMPT}
@@ -499,6 +643,8 @@ def catalog_rows(seed):
     if Counter(meta["task"] for _, meta in rows) != COUNTS:
         raise RuntimeError("unexpected final dataset counts")
     rng.shuffle(rows)
+    if enrich_extraction:
+        enrich_extraction_rows(rows, seen, seed)
     return rows
 
 
@@ -519,8 +665,8 @@ Some missing single-argument and multiple-argument patterns adapt the reviewed s
 """
 
 
-def generate(output, seed):
-    rows = catalog_rows(seed)
+def generate(output, seed, *, enrich_extraction=False):
+    rows = catalog_rows(seed, enrich_extraction=enrich_extraction)
     task_rows = {task: [] for task in COUNTS}
     categories = {task: Counter() for task in COUNTS}
     families = {task: Counter() for task in COUNTS}
@@ -550,8 +696,13 @@ def generate(output, seed):
             "sha256": hashes,
         }},
     }
+    notes = NOTES
+    if enrich_extraction:
+        manifest["enrich_extraction"] = True
+        notes += ("\nThis build uses independently written extraction variants for omitted facts, "
+                  "unresolved alternatives, and expanded HTTP or model-listing scope.\n")
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    (output / "README.md").write_text(NOTES, encoding="utf-8")
+    (output / "README.md").write_text(notes, encoding="utf-8")
     return manifest
 
 
@@ -559,8 +710,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument("--enrich-extraction", action="store_true",
+                        help="use revised extraction examples; requires a separate --output directory")
     args = parser.parse_args(argv)
-    result = generate(args.output, args.seed)["splits"]["train"]
+    if args.enrich_extraction and args.output.resolve() == DEFAULT_OUTPUT.resolve():
+        parser.error("--enrich-extraction requires a separate --output directory")
+    result = generate(args.output, args.seed, enrich_extraction=args.enrich_extraction)["splits"]["train"]
     summary = ", ".join(f"{task} {details['rows']}" for task, details in result["tasks"].items())
     print(f"train: {result['rows']} ({summary})")
     print(args.output)
