@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { agentLabels, at, errorText, listAgentSessions, revokeAgentSession, words, type AgentSession } from './control';
 import { Badge, Card } from './ui';
 import { AgentTimeline } from './timeline';
+import { ActivityReview } from './activity-review';
 
 const statusTone: Record<AgentSession['Status'], string> = {
   active: 'green', revoked: 'red', denied: 'red', expired: 'neutral', exhausted: 'amber', closed: 'neutral',
@@ -123,6 +124,7 @@ export function AgentSessions({history}: {history: boolean}) {
       <button className="btn" type="button" aria-pressed={activityView === 'session'} onClick={() => setActivityView('session')}>By session</button>
     </div>}>
     {notice && <p className={`feedback agent-session-notice ${notice.error ? 'error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+    {history && !error && sessions !== null && <ActivityReview sessions={sessions}/>}
     {error ? <div className="agent-session-feedback">
       <p className="sub" role="alert">Could not load local MCP sessions. {error}</p>
       <button className="btn" type="button" onClick={() => setRevision(current => current + 1)}>Retry</button>

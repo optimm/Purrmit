@@ -314,6 +314,43 @@ tr:last-child td { border-bottom: 0; }
 .agent-activity-view .btn[aria-pressed="true"] {
   background: var(--accent-bg); border-color: var(--accent-bg); color: var(--accent-dark);
 }
+.activity-review {
+  margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface);
+}
+.activity-review-header {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px;
+}
+.activity-review-header h3 { margin: 0; font-size: 14px; }
+.activity-review-quiet { margin-top: 8px; font-size: 12px; }
+.activity-review-findings { list-style: none; margin: 10px 0 0; padding: 0; }
+.activity-review-findings > li + li { margin-top: 6px; }
+.activity-review-finding {
+  border: 1px solid var(--line); border-radius: 6px; background: #fff;
+}
+.activity-review-finding summary { padding: 8px 10px; cursor: pointer; }
+.activity-review-finding-summary {
+  display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 3px 10px; width: calc(100% - 20px); vertical-align: middle;
+}
+.activity-review-finding-title { display: grid; gap: 1px; min-width: 0; }
+.activity-review-finding-title strong { font-size: 12px; }
+.activity-review-finding-title span { overflow-wrap: anywhere; }
+.activity-review-count { color: var(--amber); font-size: 11px; font-weight: 700; }
+.activity-review-evidence { border-top: 1px solid var(--line); padding: 8px 10px; font-size: 12px; }
+.activity-review-evidence dl {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 6px 14px; margin: 0 0 8px;
+}
+.activity-review-evidence dt { color: var(--muted); font-size: 11px; }
+.activity-review-evidence dd { margin: 0; overflow-wrap: anywhere; }
+.activity-review-evidence time { display: inline-block; }
+.activity-review-ids { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.activity-review-more { margin-top: 8px; }
+.activity-review-rules { margin-top: 8px; color: var(--muted); font-size: 11px; }
+.activity-review-rules summary { cursor: pointer; width: fit-content; }
+.activity-review-rules ul { margin: 5px 0; padding-left: 17px; }
+.activity-review-rules li + li { margin-top: 3px; }
 .agent-timeline-filters {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.35fr);
   gap: 10px 12px; padding: 12px; background: var(--surface); border-radius: 7px;
