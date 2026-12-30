@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { agentLabels, at, errorText, listAgentSessions, revokeAgentSession, words, type AgentSession } from './control';
 import { Badge, Card } from './ui';
+import { AgentTimeline } from './timeline';
 
 const statusTone: Record<AgentSession['Status'], string> = {
   active: 'green', revoked: 'red', denied: 'red', expired: 'neutral', exhausted: 'amber', closed: 'neutral',
@@ -53,6 +54,7 @@ function SessionRecord({session, history, revoking, revoke}: {
 }
 
 export function AgentSessions({history}: {history: boolean}) {
+  const [activityView, setActivityView] = useState<'timeline' | 'session'>('timeline');
   const [sessions, setSessions] = useState<AgentSession[] | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -114,12 +116,18 @@ export function AgentSessions({history}: {history: boolean}) {
   }
 
   const visible = (sessions ?? []).filter(session => history || session.Status === 'active');
-  return <Card title={history ? 'Recent local MCP activity' : 'Active local MCP sessions'}>
+  const activityTitle = activityView === 'timeline' ? 'Agent access timeline' : 'Recent local MCP activity by session';
+  return <Card title={history ? activityTitle : 'Active local MCP sessions'}
+    aside={history && <div className="agent-activity-view" role="group" aria-label="Activity view">
+      <button className="btn" type="button" aria-pressed={activityView === 'timeline'} onClick={() => setActivityView('timeline')}>Timeline</button>
+      <button className="btn" type="button" aria-pressed={activityView === 'session'} onClick={() => setActivityView('session')}>By session</button>
+    </div>}>
     {notice && <p className={`feedback agent-session-notice ${notice.error ? 'error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
     {error ? <div className="agent-session-feedback">
       <p className="sub" role="alert">Could not load local MCP sessions. {error}</p>
       <button className="btn" type="button" onClick={() => setRevision(current => current + 1)}>Retry</button>
     </div> : sessions === null ? <p className="sub" role="status">Loading local MCP sessions…</p> :
+      history && activityView === 'timeline' ? <AgentTimeline sessions={sessions}/> :
       visible.length === 0 ? <p className="sub">{history ? 'No approved MCP sessions have been recorded yet.' : 'No local MCP sessions are active.'}</p> :
         <ul className="agent-session-list">
           {visible.map(session => <SessionRecord key={session.ID} session={session} history={history} revoking={revoking} revoke={id => void revoke(id)}/>)}

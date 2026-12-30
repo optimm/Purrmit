@@ -191,7 +191,7 @@ The CLI sends the key only to OpenAI on the fixed `GET https://api.openai.com/v1
 
 In the desktop app, open **Sessions** to see active approvals, including the credential name, action, attempt usage, and deadline. Select **Revoke session…** and confirm in the native dialog. The CLI checks for revocation about every 300 milliseconds and cancels in-flight work on a best-effort basis. Requests already sent can still complete upstream. A process crash can leave a session showing as active until its deadline.
 
-**Activity** shows recent approved local MCP sessions and their expandable request histories. These views work without a connected GitHub workspace broker. Purrmit stores local session metadata under `~/.purrmit/activity` and retains the newest 100 terminal sessions plus up to 32 active sessions. Records contain decisions and attempt counts and omit URLs, request and response bodies, and tokens.
+**Activity** opens on a newest-first timeline of recorded local MCP session events. Filter by agent or decision, search session details, or switch to **By session** for expandable request histories. Both views use the existing local activity records. These views work without a connected GitHub workspace broker. Purrmit stores local session metadata under `~/.purrmit/activity` and retains the newest 100 terminal sessions plus up to 32 active sessions. Records contain decisions and attempt counts and omit URLs, request and response bodies, and tokens.
 
 ### Connect Codex CLI or Claude Code with a saved profile
 
