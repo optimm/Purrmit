@@ -4,7 +4,7 @@ import { apiTemplates } from './integration-templates';
 import {
   addAPICredential, agentLabels, changeCredential, createAgentProfile, errorText, getCredentialPolicy,
   listAgentProfiles, listCredentials, localNamePattern, touchIDAvailable,
-  type Agent, type AgentProfile, type APIMethod, type CredentialPolicy,
+  type Agent, type AgentPermissionDraft, type AgentProfile, type APIMethod, type CredentialPolicy,
 } from './control';
 import { Card } from './ui';
 
@@ -29,8 +29,9 @@ function policyBlock(policy: CredentialPolicy | null, selection: Selection, agen
 const inRange = (value: string, max: number) =>
   Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= max;
 
-export function SetupPermissions({agent, step, onStep, onSaved, onBusy, onCredentialChange}: {
+export function SetupPermissions({agent, draft, step, onStep, onSaved, onBusy, onCredentialChange}: {
   agent: Agent;
+  draft: AgentPermissionDraft | null;
   step: 2 | 3;
   onStep: (step: 1 | 2 | 3) => void;
   onSaved: (profile: AgentProfile) => void;
@@ -42,7 +43,10 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy, onCreden
   const [source, setSource] = useState<'existing' | 'new' | null>(null);
   const [label, setLabel] = useState('');
   const [newLabel, setNewLabel] = useState('');
-  const [integration, setIntegration] = useState<Integration | ''>('');
+  const [draftIntegration, setDraftIntegration] = useState<Integration | ''>(
+    draft?.Integration === 'openai' ? 'openai.models.list' : draft?.Integration ?? ''
+  );
+  const [integration, setIntegration] = useState(draftIntegration);
   const [method, setMethod] = useState<APIMethod>('GET');
   const [endpoint, setEndpoint] = useState('');
   const [added, setAdded] = useState<ReadonlyMap<string, Selection>>(() => new Map());
@@ -50,8 +54,8 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy, onCreden
   const [policy, setPolicy] = useState<CredentialPolicy | null>(null);
   const [profileNames, setProfileNames] = useState<string[]>([]);
   const [name, setName] = useState('');
-  const [cap, setCap] = useState('3');
-  const [minutes, setMinutes] = useState('5');
+  const [cap, setCap] = useState(String(draft?.Cap ?? 3));
+  const [minutes, setMinutes] = useState(String(draft?.Minutes ?? 5));
   const [field, setField] = useState('');
   const [touch, setTouch] = useState(false);
   const [hasTouch, setHasTouch] = useState(false);
@@ -216,7 +220,7 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy, onCreden
           <label><span className="label">Credential source</span>
             <select value={adding ? 'new' : 'existing'} onChange={event => {
               setSource(event.target.value as 'existing' | 'new');
-              resetScope();
+              resetScope(draftIntegration);
             }}>
               <option value="existing" disabled={!labels?.length}>Use a saved desktop Vault credential</option>
               <option value="new">Add a credential</option>
@@ -228,7 +232,7 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy, onCreden
               aria-invalid={duplicateCredential || (newLabel !== '' && !localNamePattern.test(newLabel))}/>
             <small className="field-hint" id="setup-credential-name-hint">{duplicateCredential ? 'This label already exists in Vault.' : nameHint}</small>
           </label> : <label><span className="label">Vault credential label</span>
-            <select value={label} required onChange={event => { setLabel(event.target.value); resetScope(); }}>
+            <select value={label} required onChange={event => { setLabel(event.target.value); resetScope(draftIntegration); }}>
               <option value="">Choose a label</option>
               {labels?.map(item => <option value={item} key={item}>{item}</option>)}
             </select>
@@ -237,7 +241,10 @@ export function SetupPermissions({agent, step, onStep, onSaved, onBusy, onCreden
         <div className="profile-fields">
           <label className="onboarding-integration-wide"><span className="label">Integration</span>
             <select value={chosenIntegration} required disabled={knownSelection !== undefined}
-              onChange={event => resetScope(event.target.value as Integration | '')} aria-describedby="setup-integration-hint">
+              onChange={event => {
+                setDraftIntegration('');
+                resetScope(event.target.value as Integration | '');
+              }} aria-describedby="setup-integration-hint">
               <option value="">Choose an integration</option>
               <option value="openai.models.list">OpenAI models</option>
               {apiTemplates.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}

@@ -1,3 +1,4 @@
+import { apiTemplates } from './integration-templates';
 type List<T> = T[] | null;
 export type Resource = { Repo: string; PR: number };
 export type Role = { ID: string; Parent: string; Perform: List<string>; Delegate: List<string> };
@@ -32,6 +33,12 @@ export type Grant = { Receipt: Receipt; HumanOnly: boolean; Run?: RunStatus | nu
 export type AccessProfile = { Name: string; HumanOnly: boolean; Checks: boolean; Minutes: number; Cap: number; Credential: string };
 export const localNamePattern = /^[a-z][a-z0-9_-]{0,62}$/;
 export type Agent = 'codex' | 'claude';
+export type AgentPermissionDraft = {
+  Agent: Agent;
+  Integration: 'openai' | (typeof apiTemplates)[number]['id'];
+  Cap: number;
+  Minutes: number;
+};
 export const agentLabels: Record<Agent, string> = { codex: 'Codex CLI', claude: 'Claude Code' };
 export type APIMethod = 'GET' | 'HEAD';
 export type AgentProfile = {
@@ -95,6 +102,7 @@ declare global {
       RemoveCredentialPolicy: (name: string) => Promise<void>;
       ListAgentSessions: () => Promise<AgentSession[] | null>;
       RevokeAgentSession: (id: string) => Promise<void>;
+      DraftAgentPermissions: (text: string) => Promise<AgentPermissionDraft>;
       ListAgentProfiles: () => Promise<AgentProfile[] | null>;
       CreateAgentProfile: (profile: AgentProfile) => Promise<void>;
       CheckAgentProfile: (name: string) => Promise<'configured' | 'missing' | 'conflict'>;
@@ -116,6 +124,19 @@ export async function revokeAgentSession(id: string): Promise<void> {
   const bridge = window.go?.main?.App;
   if (!bridge?.RevokeAgentSession) throw new Error('Open Purrmit in its native desktop window.');
   await bridge.RevokeAgentSession(id);
+}
+
+export async function draftAgentPermissions(text: string): Promise<AgentPermissionDraft> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.DraftAgentPermissions) throw new Error('The local draft assistant is unavailable.');
+  const draft = await bridge.DraftAgentPermissions(text);
+  if (!draft || (draft.Agent !== 'codex' && draft.Agent !== 'claude') ||
+      (draft.Integration !== 'openai' && !apiTemplates.some(template => template.id === draft.Integration)) ||
+      !Number.isInteger(draft.Cap) || draft.Cap < 1 || draft.Cap > 10 ||
+      !Number.isInteger(draft.Minutes) || draft.Minutes < 1 || draft.Minutes > 15) {
+    throw new Error('The local draft is invalid.');
+  }
+  return draft;
 }
 
 export async function listAgentProfiles(): Promise<AgentProfile[]> {

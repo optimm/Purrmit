@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { agentLabels, checkAgentProfile, connectAgentProfile, errorText, type Agent, type AgentProfile } from './control';
+import { agentLabels, checkAgentProfile, connectAgentProfile, errorText, type Agent, type AgentPermissionDraft, type AgentProfile } from './control';
+import { PermissionDraft } from './permission-draft';
 import { SetupPermissions } from './setup-permissions';
 import { Badge, Card, Heading, Icon } from './ui';
 import './onboarding.css';
@@ -16,6 +17,8 @@ export function AgentOnboarding({onClose, onSessions, onBusy, onCredentialChange
 }) {
   const [step, setStep] = useState<Step>(1);
   const [agent, setAgent] = useState<Agent | null>(null);
+  const [appliedDraft, setAppliedDraft] = useState<AgentPermissionDraft | null>(null);
+  const [agentRevision, setAgentRevision] = useState(0);
   const [profile, setProfile] = useState<AgentProfile | null>(null);
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -35,6 +38,7 @@ export function AgentOnboarding({onClose, onSessions, onBusy, onCredentialChange
   const goTo = useCallback((next: Step) => {
     setFeedback(null);
     setStatus(null);
+    if (next === 1) setAppliedDraft(null);
     setStep(next);
   }, []);
 
@@ -88,15 +92,23 @@ export function AgentOnboarding({onClose, onSessions, onBusy, onCredentialChange
       <p className="sub">Use a credential saved in desktop Vault, or add one during setup. For CLI-added credentials, use Manual MCP configuration in Profiles.</p>
       <fieldset className="onboarding-launchers" aria-label="Agent launcher">
         {launchers.map(launcherID => <label key={launcherID} className="onboarding-choice">
-          <input type="radio" name="agent-launcher" checked={agent === launcherID} onChange={() => setAgent(launcherID)}/>
+          <input type="radio" name="agent-launcher" checked={agent === launcherID} onChange={() => {
+            setAgent(launcherID);
+            setAgentRevision(revision => revision + 1);
+          }}/>
           <span><strong>{agentLabels[launcherID]}</strong><small className="small">{launcherID === 'codex' ? 'Codex user configuration' : 'Claude Code project configuration'}</small></span>
         </label>)}
       </fieldset>
+      <PermissionDraft agentRevision={agentRevision} onUse={draft => {
+        setAgent(draft.Agent);
+        setAppliedDraft(draft);
+        goTo(2);
+      }}/>
       <div className="actions"><span className="spacer"/>
         <button className="btn primary" type="button" disabled={!agent} onClick={() => goTo(2)}>Next</button>
       </div>
     </Card>}
-    {agent && (step === 2 || step === 3) && <SetupPermissions agent={agent} step={step} onStep={goTo} onBusy={updateBusy}
+    {agent && (step === 2 || step === 3) && <SetupPermissions agent={agent} draft={appliedDraft} step={step} onStep={goTo} onBusy={updateBusy}
       onSaved={profileSaved} onCredentialChange={onCredentialChange}/>}
     {step === 4 && profile && <Card title="Saved agent profile" aside={<Badge tone="green">Saved</Badge>}>
       <dl className="onboarding-summary">

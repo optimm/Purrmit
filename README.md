@@ -240,6 +240,30 @@ The requirement applies to the selected managed Claude Code or Codex CLI profile
 
 Purrmit rechecks the launcher and saved profile before dispatch. Removing a profile through the desktop’s native confirmation stops later dispatches. Requests already in flight can still complete. The profile applies to the `agent profile NAME` invocation. The manual `agent models` command has its own approval flow for credentials without a Vault usage policy.
 
+### Draft setup permissions with local AI
+
+In **Profiles → Set up an agent**, expand **Draft permissions with local AI** in step 1. This experimental assistant supports English requests for Codex CLI or Claude Code, one built-in integration, a cap of 1 to 10 upstream attempts, and a lifetime of 1 to 15 minutes. Start with one of these examples.
+
+- Let Codex list OpenAI models for 5 minutes with 3 attempts.
+- Let Claude read the GitHub login for 5 minutes with 3 attempts.
+- Let Codex read the GitLab username for 5 minutes with 3 attempts.
+- Let Claude verify the Cloudflare token for 5 minutes with 3 attempts.
+
+Start a trusted llama.cpp server yourself with a local GGUF. This example uses Qwen3.5-2B-Q4_K_M. [Local AI setup guide](benchmarks/local-ai/README.md)
+
+```sh
+llama-server -m /path/to/Qwen3.5-2B-Q4_K_M.gguf \
+  --host 127.0.0.1 --port 18473 --offline --no-webui --no-mmproj \
+  -c 2048 -t 2 -tb 2 -np 1 -ngl auto --threads-http 2 \
+  --cache-ram 0 --reasoning off --jinja
+```
+
+Purrmit ships no model, starts no server, and has no cloud fallback. The manual wizard works without the server.
+
+On **Draft permissions**, Purrmit sends only the written request to that local server. Keep credentials, Vault labels, profile names, and URLs out of the request. The server can see the text, so run a server you control and trust. Purrmit makes no background requests and does not persist request text.
+
+Purrmit independently parses the supported wording. A draft appears only if the model returns the same launcher, integration, attempt cap, and lifetime. Compare the proposed launcher, action, response field where applicable, and limits with your intent. The model can misunderstand or reject requests. Use the manual wizard for custom HTTPS endpoints or if drafting fails. **Use draft** prefills the integration and limits in the usual setup flow. Choose your own credential and profile name, review the Vault policy and Touch ID settings, then save and connect separately. Each MCP session still requires native approval.
+
 ### Read a custom HTTPS API using a saved profile
 
 Choose a public HTTPS endpoint you trust to receive a dedicated bearer token. In **Vault**, select **Custom HTTPS API**, enter the public credential name, and set the GET or HEAD method and endpoint. Confirm the binding in the native dialog, then enter the token in the native password dialog. In the new profile, choose **Read a custom HTTPS API**, select the enrolled name, and enter the exact same method and endpoint. The name, method, endpoint, and selected field are public configuration.

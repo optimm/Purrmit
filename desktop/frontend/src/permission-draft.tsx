@@ -1,0 +1,106 @@
+import React, { useRef, useState, type FormEvent } from 'react';
+import { agentLabels, draftAgentPermissions, errorText, type AgentPermissionDraft } from './control';
+import { apiTemplates } from './integration-templates';
+
+const examples = [
+  ['OpenAI models', 'Let Codex list OpenAI models for 5 minutes with 3 attempts.'],
+  ['GitHub login', 'Let Claude read the GitHub login for 5 minutes with 3 attempts.'],
+  ['GitLab username', 'Let Codex read the GitLab username for 5 minutes with 3 attempts.'],
+  ['Cloudflare token', 'Let Claude verify the Cloudflare token for 5 minutes with 3 attempts.'],
+] as const;
+
+const draftErrors = new Map([
+  ['Use a supported action with one named agent, 1–10 attempts, and 1–15 minutes, or fill in the form manually.',
+    'Use one of the example phrases with one agent, 1 to 10 attempts, and 1 to 15 minutes.'],
+  ['The local model is unavailable. Fill in the form manually.',
+    'Start your offline llama-server at 127.0.0.1:18473 and try again, or continue with manual setup.'],
+  ['A local draft is already in progress. Try again or fill in the form manually.',
+    'A local draft is already in progress. Try again shortly or continue with manual setup.'],
+]);
+
+type Request = { agentRevision: number; draft?: AgentPermissionDraft; error?: string };
+
+export function PermissionDraft({agentRevision, onUse}: {
+  agentRevision: number;
+  onUse: (draft: AgentPermissionDraft) => void;
+}) {
+  const [text, setText] = useState('');
+  const [request, setRequest] = useState<Request | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const pending = useRef(false);
+  const textRevision = useRef(0);
+  const result = request?.agentRevision === agentRevision ? request : null;
+  const draft = result?.draft;
+  const template = apiTemplates.find(item => item.id === draft?.Integration);
+
+  const tooLong = new TextEncoder().encode(text).length > 280;
+
+  function editText(value: string) {
+    textRevision.current += 1;
+    setText(value);
+    setRequest(null);
+  }
+
+  async function generate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!text.trim() || tooLong || pending.current) return;
+    const revision = textRevision.current;
+    pending.current = true;
+    setWaiting(true);
+    setRequest(null);
+    try {
+      const proposal = await draftAgentPermissions(text.trim());
+      if (revision === textRevision.current) setRequest({agentRevision, draft: proposal});
+    } catch (error) {
+      if (revision === textRevision.current) {
+        const message = draftErrors.get(errorText(error)) ??
+          'Couldn’t generate a matching draft. Try the example wording or continue with manual setup.';
+        setRequest({agentRevision, error: message});
+      }
+    } finally {
+      pending.current = false;
+      setWaiting(false);
+    }
+  }
+
+  return <details className="onboarding-draft">
+    <summary>Draft permissions with local AI <span className="small">Experimental</span></summary>
+    <div className="onboarding-draft-content">
+      <p className="sub">Only the request text is sent when you select Draft permissions. It goes to a trusted offline llama-server you run at <code>127.0.0.1:18473</code>. Leave out credentials, Vault labels, profile names, and URLs.</p>
+      <form onSubmit={generate}>
+        <label htmlFor="setup-draft-request"><span className="label">Permission request</span></label>
+        <textarea id="setup-draft-request" value={text} rows={3} required spellCheck={false}
+          autoComplete="off" aria-describedby="setup-draft-hint" aria-invalid={tooLong}
+          onChange={event => editText(event.target.value)}/>
+        <small id="setup-draft-hint" className="field-hint">{tooLong
+          ? 'Shorten your request to 280 bytes or fewer.'
+          : 'Use one English request. You can change the agent, attempt cap, and lifetime in these examples.'}</small>
+        <div className="onboarding-draft-actions" aria-label="Fill with an example" role="group">
+          {examples.map(([label, example]) => <button className="text-button" key={label} type="button"
+            onClick={() => editText(example)}>{label}</button>)}
+        </div>
+        <div className="onboarding-draft-actions">
+          <button className="btn" type="submit" disabled={waiting || tooLong || !text.trim()}>Draft permissions</button>
+          {waiting && <span className="small" role="status">Waiting for the local model…</span>}
+        </div>
+      </form>
+      {result?.error && <p className="feedback error" role="alert">{result.error}</p>}
+      {draft && <div className="onboarding-draft-proposal">
+        <p className="label" role="status">Review proposed permissions</p>
+        <dl className="onboarding-summary">
+          <div><dt>Agent</dt><dd>{agentLabels[draft.Agent]}</dd></div>
+          <div><dt>Integration</dt><dd>{template?.label ?? 'OpenAI models'}</dd></div>
+          <div className="onboarding-integration-wide">
+            <dt>Permitted action</dt>
+            <dd>{template ? <code>GET {template.endpoint}</code> : 'List OpenAI models'}</dd>
+            {template && <dd>Top-level JSON field <code>{template.field}</code></dd>}
+          </div>
+          <div><dt>Upstream attempt cap</dt><dd>{draft.Cap}</dd></div>
+          <div><dt>Session lifetime</dt><dd>{draft.Minutes} min</dd></div>
+        </dl>
+        <p className="small">Check the action and limits against your request. Using the draft prefills the setup form so you can choose a credential and review before saving.</p>
+        <button className="btn primary" type="button" onClick={() => onUse(draft)}>Use draft</button>
+      </div>}
+    </div>
+  </details>;
+}
