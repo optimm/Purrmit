@@ -52,7 +52,7 @@ def python_prompt(filename):
 
 
 def system_prompts():
-    desktop = (ROOT / "desktop/agent_permission_draft.go").read_text(encoding="utf-8")
+    desktop = (ROOT / "internal/permissiondraft/draft.go").read_text(encoding="utf-8")
     desktop = re.search(r"const permissionDraftPrompt = `([^`]+)`", desktop).group(1)
     extraction = python_prompt("extract.py")
     policy = python_prompt("run.py")

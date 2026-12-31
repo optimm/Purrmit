@@ -264,9 +264,15 @@ llama-server -m /path/to/Qwen3.5-2B-Q4_K_M.gguf \
 
 Model downloads and server starts require explicit action. Purrmit ships without model weights or a server executable, and drafting uses the loopback server. The manual wizard works without the server.
 
-On **Draft permissions**, Purrmit sends only the written request to that local server. Keep credentials, Vault labels, profile names, and URLs out of the request. The server can see the text, so run a server you control and trust. Purrmit sends each request only when you select **Draft permissions** and does not persist request text.
+Choose **Draft permissions** to review the request. Purrmit asks targeted questions for missing, ambiguous, or out-of-range fields before contacting the model. Edit the full request and choose **Review updated request**. Only a complete request in supported wording reaches the local server at `127.0.0.1:18473`. Keep credentials, Vault labels, profile names, and URLs out of the request. Run a server you control and trust because it can see the text. Purrmit does not persist request text.
 
-Purrmit independently parses the supported wording. A draft appears only if the model returns the same launcher, integration, attempt cap, and lifetime. Compare the proposed launcher, action, response field where applicable, and limits with your intent. The model can misunderstand or reject requests. Use the manual wizard for custom HTTPS endpoints or if drafting fails. **Use draft** prefills the integration and limits in the usual setup flow. Choose your own credential and profile name, review the Vault policy and Touch ID settings, then save and connect separately. Each MCP session still requires native approval.
+You can review the same draft in a terminal. Pass the request on stdin and close the stream when it is complete. Add `--json` for a structured result with a `ready` or `clarify` status.
+
+```sh
+printf '%s\n' 'Let Codex list OpenAI models for 5 minutes with 3 attempts.' | purrmit agent draft
+```
+
+A draft appears only when the model agrees with Purrmit's independent check of the launcher, integration, attempt cap, and lifetime. Compare the draft with your intent. Use the manual wizard for custom HTTPS endpoints or if drafting fails. In the desktop, **Use draft** prefills the integration and limits in the usual setup flow. Choose your own credential and profile name, review the Vault policy and Touch ID settings, then save and connect separately. Each MCP session still requires native approval.
 
 ### Read a custom HTTPS API using a saved profile
 

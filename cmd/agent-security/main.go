@@ -14,6 +14,7 @@ import (
 	"agent-security/internal/agenthost"
 	"agent-security/internal/demo"
 	"agent-security/internal/ledger/sqlite"
+	"agent-security/internal/permissiondraft"
 	"agent-security/internal/vault"
 	"agent-security/internal/worker"
 )
@@ -33,6 +34,7 @@ const usage = `Usage: agent-security demo
 ` + vaultUsage + `
        purrmit agent models NAME --cap N --duration D
        purrmit agent profile NAME
+       purrmit agent draft [--json] < REQUEST_FILE
 
 Human commands use ~/.agent-security by default.
 Live GitHub App mode requires all three GitHub IDs and the Docker runtime options.
@@ -69,8 +71,13 @@ func runContext(ctx context.Context, args []string, out io.Writer) error {
 	case "vault":
 		return runVault(args[1:], os.Stdin, out, vault.Store{})
 	case "agent":
-		if len(args) > 1 && args[1] == "profile" {
-			return agenthost.RunProfile(ctx, args[2:], out)
+		if len(args) > 1 {
+			switch args[1] {
+			case "profile":
+				return agenthost.RunProfile(ctx, args[2:], out)
+			case "draft":
+				return runAgentDraft(ctx, args[2:], os.Stdin, out, permissiondraft.Review)
+			}
 		}
 		return agenthost.RunModels(ctx, args[1:], out)
 	case "demo":

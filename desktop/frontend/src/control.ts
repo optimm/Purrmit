@@ -39,6 +39,16 @@ export type AgentPermissionDraft = {
   Cap: number;
   Minutes: number;
 };
+const draftQuestionFields = ['agent', 'action', 'attempts', 'minutes', 'instruction'] as const;
+const draftQuestionReasons = ['missing', 'ambiguous', 'out_of_range', 'unsupported'] as const;
+export type DraftQuestion = {
+  field: (typeof draftQuestionFields)[number];
+  reason: (typeof draftQuestionReasons)[number];
+  text: string;
+};
+export type PermissionDraftReview =
+  | { status: 'ready'; draft: AgentPermissionDraft }
+  | { status: 'clarify'; questions: DraftQuestion[] };
 export type LocalModelStatus = {
   State: 'idle' | 'downloading' | 'importing' | 'starting' | 'running' | 'stopping';
   Present: boolean;
@@ -110,7 +120,7 @@ declare global {
       RemoveCredentialPolicy: (name: string) => Promise<void>;
       ListAgentSessions: () => Promise<AgentSession[] | null>;
       RevokeAgentSession: (id: string) => Promise<void>;
-      DraftAgentPermissions: (text: string) => Promise<AgentPermissionDraft>;
+      ReviewAgentPermissions: (text: string) => Promise<PermissionDraftReview>;
       LocalModelStatus: () => Promise<LocalModelStatus>;
       DownloadLocalModel: () => Promise<void>;
       ImportLocalModel: () => Promise<void>;
@@ -139,17 +149,26 @@ export async function revokeAgentSession(id: string): Promise<void> {
   await bridge.RevokeAgentSession(id);
 }
 
-export async function draftAgentPermissions(text: string): Promise<AgentPermissionDraft> {
+export async function reviewAgentPermissions(text: string): Promise<PermissionDraftReview> {
   const bridge = window.go?.main?.App;
-  if (!bridge?.DraftAgentPermissions) throw new Error('The local draft assistant is unavailable.');
-  const draft = await bridge.DraftAgentPermissions(text);
-  if (!draft || (draft.Agent !== 'codex' && draft.Agent !== 'claude') ||
-      (draft.Integration !== 'openai' && !apiTemplates.some(template => template.id === draft.Integration)) ||
-      !Number.isInteger(draft.Cap) || draft.Cap < 1 || draft.Cap > 10 ||
-      !Number.isInteger(draft.Minutes) || draft.Minutes < 1 || draft.Minutes > 15) {
-    throw new Error('The local draft is invalid.');
+  if (!bridge?.ReviewAgentPermissions) throw new Error('The local draft assistant is unavailable.');
+  const review = await bridge.ReviewAgentPermissions(text);
+  if (review?.status === 'ready') {
+    const draft = review.draft;
+    if (draft && (draft.Agent === 'codex' || draft.Agent === 'claude') &&
+        (draft.Integration === 'openai' || apiTemplates.some(template => template.id === draft.Integration)) &&
+        Number.isInteger(draft.Cap) && draft.Cap >= 1 && draft.Cap <= 10 &&
+        Number.isInteger(draft.Minutes) && draft.Minutes >= 1 && draft.Minutes <= 15) {
+      return review;
+    }
+  } else if (review?.status === 'clarify' && Array.isArray(review.questions) &&
+      review.questions.length > 0 && review.questions.length <= draftQuestionFields.length &&
+      review.questions.every(question => question && draftQuestionFields.includes(question.field) &&
+        draftQuestionReasons.includes(question.reason) && typeof question.text === 'string' && question.text.trim()) &&
+      new Set(review.questions.map(({field}) => field)).size === review.questions.length) {
+    return review;
   }
-  return draft;
+  throw new Error('The local draft is invalid.');
 }
 
 export async function localModelStatus(): Promise<LocalModelStatus> {

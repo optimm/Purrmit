@@ -1,5 +1,5 @@
 import React, { useRef, useState, type FormEvent } from 'react';
-import { agentLabels, draftAgentPermissions, errorText, type AgentPermissionDraft } from './control';
+import { agentLabels, errorText, reviewAgentPermissions, type AgentPermissionDraft, type DraftQuestion, type PermissionDraftReview } from './control';
 import { apiTemplates } from './integration-templates';
 import { LocalModel } from './local-model';
 
@@ -19,7 +19,12 @@ const draftErrors = new Map([
     'A local draft is already in progress. Try again shortly or continue with manual setup.'],
 ]);
 
-type Request = { agentRevision: number; draft?: AgentPermissionDraft; error?: string };
+const questionLabels: Record<DraftQuestion['field'], string> = {
+  agent: 'Agent', action: 'Permitted action', attempts: 'Upstream attempt cap', minutes: 'Session lifetime',
+  instruction: 'Permission request',
+};
+
+type Request = { agentRevision: number; review?: PermissionDraftReview; error?: string };
 
 export function PermissionDraft({agentRevision, onUse}: {
   agentRevision: number;
@@ -29,18 +34,21 @@ export function PermissionDraft({agentRevision, onUse}: {
   const [text, setText] = useState('');
   const [request, setRequest] = useState<Request | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
   const textRevision = useRef(0);
   const result = request?.agentRevision === agentRevision ? request : null;
-  const draft = result?.draft;
+  const review = result?.review;
+  const draft = review?.status === 'ready' ? review.draft : undefined;
+  const questions = review?.status === 'clarify' ? review.questions : undefined;
   const template = apiTemplates.find(item => item.id === draft?.Integration);
 
   const tooLong = new TextEncoder().encode(text).length > 280;
 
-  function editText(value: string) {
+  function editText(value: string, keepQuestions = false) {
     textRevision.current += 1;
     setText(value);
-    setRequest(null);
+    setRequest(keepQuestions && questions ? result : null);
   }
 
   async function generate(event: FormEvent<HTMLFormElement>) {
@@ -51,8 +59,8 @@ export function PermissionDraft({agentRevision, onUse}: {
     setWaiting(true);
     setRequest(null);
     try {
-      const proposal = await draftAgentPermissions(text.trim());
-      if (revision === textRevision.current) setRequest({agentRevision, draft: proposal});
+      const review = await reviewAgentPermissions(text.trim());
+      if (revision === textRevision.current) setRequest({agentRevision, review});
     } catch (error) {
       if (revision === textRevision.current) {
         const message = draftErrors.get(errorText(error)) ??
@@ -69,12 +77,12 @@ export function PermissionDraft({agentRevision, onUse}: {
     <summary>Draft permissions with local AI <span className="small">Experimental</span></summary>
     <div className="onboarding-draft-content">
       <LocalModel open={open}/>
-      <p className="sub">Draft permissions sends only your request text to <code>127.0.0.1:18473</code>. You can also run your own trusted offline llama-server there. Leave out credentials, Vault labels, profile names, and URLs.</p>
+      <p className="sub">When you submit your request, Purrmit may send its text to the local model at <code>127.0.0.1:18473</code>. You can also run your own trusted offline llama-server there. Leave out credentials, Vault labels, profile names, and URLs.</p>
       <form onSubmit={generate}>
         <label htmlFor="setup-draft-request"><span className="label">Permission request</span></label>
-        <textarea id="setup-draft-request" value={text} rows={3} required spellCheck={false}
+        <textarea id="setup-draft-request" ref={textarea} value={text} rows={3} required spellCheck={false}
           autoComplete="off" aria-describedby="setup-draft-hint" aria-invalid={tooLong}
-          onChange={event => editText(event.target.value)}/>
+          onChange={event => editText(event.target.value, true)}/>
         <small id="setup-draft-hint" className="field-hint">{tooLong
           ? 'Shorten your request to 280 bytes or fewer.'
           : 'Use one English request. You can change the agent, attempt cap, and lifetime in these examples.'}</small>
@@ -82,9 +90,20 @@ export function PermissionDraft({agentRevision, onUse}: {
           {examples.map(([label, example]) => <button className="text-button" key={label} type="button"
             onClick={() => editText(example)}>{label}</button>)}
         </div>
+        <div role="status" aria-atomic="true">
+          {questions && <div className="onboarding-draft-clarify">
+            <p className="label">Clarify your request</p>
+            <ul>
+              {questions.map(({field, text}) => <li key={field}><strong>{questionLabels[field]}</strong><span>{text}</span></li>)}
+            </ul>
+            <p className="small">Edit your request and select Review updated request.</p>
+          </div>}
+        </div>
         <div className="onboarding-draft-actions">
-          <button className="btn" type="submit" disabled={waiting || tooLong || !text.trim()}>Draft permissions</button>
-          {waiting && <span className="small" role="status">Waiting for the local model…</span>}
+          {questions && <button className="text-button" type="button" onClick={() => textarea.current?.focus()}>Edit request</button>}
+          <button className="btn" type="submit" disabled={waiting || tooLong || !text.trim()}>{questions
+            ? 'Review updated request' : 'Draft permissions'}</button>
+          {waiting && <span className="small" role="status">Reviewing your request…</span>}
         </div>
       </form>
       {result?.error && <p className="feedback error" role="alert">{result.error}</p>}

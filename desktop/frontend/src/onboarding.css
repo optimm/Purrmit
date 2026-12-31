@@ -136,5 +136,15 @@
 }
 .onboarding-draft textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .onboarding-draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 9px; }
+.onboarding-draft-clarify {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.onboarding-draft-clarify > p { margin: 0; }
+.onboarding-draft-clarify ul { display: grid; gap: 7px; margin: 8px 0; padding-inline-start: 18px; }
+.onboarding-draft-clarify li > span { display: block; }
 .onboarding-draft-proposal { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .onboarding-draft-proposal > .label { margin: 0; }

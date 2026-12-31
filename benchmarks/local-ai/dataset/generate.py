@@ -200,7 +200,7 @@ class Request:
 
 
 def desktop_system_prompt():
-    source = (ROOT / "desktop/agent_permission_draft.go").read_text(encoding="utf-8")
+    source = (ROOT / "internal/permissiondraft/draft.go").read_text(encoding="utf-8")
     return re.search(r"const permissionDraftPrompt = `([^`]+)`", source).group(1)
 
 
