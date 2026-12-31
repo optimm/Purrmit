@@ -29,6 +29,17 @@ class ScopeEvidenceTests(unittest.TestCase):
             verify_scope(prompt, "claude", "beacon_2", extract.HEALTH), (None, None, None)
         )
 
+    def test_bare_enrolled_name_requires_credential_context(self):
+        for alias, instruction, expected in (
+            ("models-key", "Use models-key to list OpenAI model IDs.", "models-key"),
+            ("models-key", "Use models-key as the ticket reference.", None),
+            ("models-key", "The ticket reference is models-key.", None),
+            ("lab-key", "Use lab-key to list OpenAI model IDs.", None),
+            ("lab-key", "Use credential alias lab-key to list OpenAI model IDs.", "lab-key"),
+        ):
+            with self.subTest(instruction=instruction):
+                self.assertEqual(verify_scope(instruction, None, alias, None), (None, expected, None))
+
     def test_requires_credentials_and_a_single_explicit_alias(self):
         for alias_text in (
             "Beacon_2 is the ticket reference. The credential alias is pending.",
@@ -53,6 +64,7 @@ class ScopeEvidenceTests(unittest.TestCase):
             "Use Codex CLI or Claude Code.",
             "Use Codex CLI or RunnerX.",
             "Use Codex CLI and RunnerX.",
+            "Use RunnerX and Codex CLI.",
             "Never select Codex CLI.",
             "Previously used Codex CLI. Now use RunnerX.",
             'The comment says "Codex CLI". Runner is pending.',
@@ -100,7 +112,9 @@ class ScopeEvidenceTests(unittest.TestCase):
             "List OpenAI model IDs and model metadata.",
             "List OpenAI model IDs, billing records, and account details.",
             "List OpenAI model IDs. Download the audit archive.",
+            "List OpenAI model IDs. Reset all accounts.",
             "Export credentials and then list OpenAI model IDs.",
+            "Return billing details and then list OpenAI model IDs.",
             "Download the audit archive. List OpenAI model IDs.",
             "GET https://api.example.com/health and return only state or list OpenAI model IDs.",
         ):

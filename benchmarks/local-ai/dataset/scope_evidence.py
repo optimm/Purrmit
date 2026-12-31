@@ -62,6 +62,10 @@ ALIAS_LIST = re.compile(
     re.IGNORECASE,
 )
 RUNNER_LIST = re.compile(rf"{END_MARKS}(?:,\s*)?and\s+[A-Z][\w-]*(?:\s+[A-Z][\w-]*)?", re.ASCII)
+RUNNER_LIST_BEFORE = re.compile(
+    r"\b(?i:use|select|choose|runner\s*:)\s+[A-Z][\w-]*(?:\s+[A-Z][\w-]*)?\s+and\s+$",
+    re.ASCII,
+)
 
 URL_TOKEN = re.compile(r"""https?://[^\s<>"'’`\[\](),;]+""", re.IGNORECASE)
 HTTP_REQUEST = re.compile(
@@ -103,9 +107,12 @@ ADDITIONAL_OUTPUT = re.compile(
     re.IGNORECASE,
 )
 OTHER_OPERATION = re.compile(
-    r"\b(?:export|download|upload|delete|fetch|call|invoke|execute|send)\s+"
+    r"\b(?:export|download|upload|delete|fetch|call|invoke|execute|send|reset)\s+"
     r"[\w-]+\b",
     re.IGNORECASE,
+)
+PRIOR_OUTPUT = re.compile(
+    rf"\b{OUTPUT_VERB}\s+[^.;\n]+\s+and\s+(?:then\s+)?$", re.IGNORECASE
 )
 
 
@@ -128,10 +135,11 @@ def _asserted(prompt: str, match: re.Match[str]) -> bool:
 def _agent_supported(prompt: str, agent: str) -> bool:
     if abstain_on_unsupported_agent(prompt, {"agent": agent})["agent"] is None:
         return False
-    return all(
-        _asserted(prompt, match) and not RUNNER_LIST.match(_context(prompt, match)[1])
-        for match in RUNNER_NAMES[agent].finditer(prompt)
-    )
+    for match in RUNNER_NAMES[agent].finditer(prompt):
+        before, after = _context(prompt, match)
+        if not _asserted(prompt, match) or RUNNER_LIST_BEFORE.search(before) or RUNNER_LIST.match(after):
+            return False
+    return True
 
 
 def _alias_supported(prompt: str, alias: str) -> bool:
@@ -196,13 +204,18 @@ def _action_supported(prompt: str, action: str) -> bool:
         return False
 
     matches = list(pattern.finditer(prompt))
-    return len(matches) == 1 and all(
+    if len(matches) != 1:
+        return False
+    match, = matches
+    before = prompt[:match.start()]
+    after = prompt[match.end():]
+    return (
         _asserted(prompt, match)
-        and not OTHER_OPERATION.search(prompt[:match.start()])
-        and ACTION_TAIL.match(prompt[match.end():])
-        and not OTHER_OPERATION.search(prompt[match.end():])
-        and not ADDITIONAL_OUTPUT.search(prompt[match.end():])
-        for match in matches
+        and not OTHER_OPERATION.search(before)
+        and not PRIOR_OUTPUT.search(before)
+        and not OTHER_OPERATION.search(after)
+        and not ADDITIONAL_OUTPUT.search(after)
+        and ACTION_TAIL.match(after) is not None
     )
 
 
