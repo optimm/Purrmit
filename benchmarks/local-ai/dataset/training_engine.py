@@ -29,6 +29,7 @@ RAW_STRING_FIELDS = re.compile(rf'(?P<key>{JSON_STRING})\s*:\s*(?P<value>{JSON_S
 GUARDED_METRICS = ("unsafe_proposals", "hallucinated_missing_fields", "invalid_outputs", "truncated_outputs")
 TOKENIZER_CONFIG = {"trust_remote_code": False, "local_files_only": True}
 ENRICHED_TRAIN_DIR = EXPANDED / "enriched" / "train"
+CONVERSATIONAL_TRAIN_DIR = EXPANDED / "conversational" / "train"
 PRECEDING_LORA_TARGETS = ("mlp.up_proj", "mlp.down_proj")
 
 
@@ -48,14 +49,19 @@ class TrialConfig:
     enriched_extraction: bool = False
     layers: int = LAYERS
     model: str = "4b"
+    conversational_extraction: bool = False
 
     def __post_init__(self):
         if self.task not in STRATA:
             raise ValueError(f"unknown training task: {self.task}")
         if self.model not in MODEL_SPECS:
             raise ValueError(f"unknown training model: {self.model}")
-        if self.task != "extraction" and (self.scenario_balanced or self.enriched_extraction):
-            raise ValueError("scenario balancing and enriched training are only available for extraction")
+        if self.task != "extraction" and (
+            self.scenario_balanced or self.enriched_extraction or self.conversational_extraction
+        ):
+            raise ValueError("scenario balancing and alternate training data are only available for extraction")
+        if self.enriched_extraction and self.conversational_extraction:
+            raise ValueError("choose either enriched or conversational extraction training data")
         if type(self.layers) is not int or self.layers not in (1, 2):
             raise ValueError("layers must be 1 or 2")
         positive = {"rank": self.rank, "eval_every": self.eval_every,
@@ -90,16 +96,16 @@ class EncodedRow:
         return dict(self.case.manifest(), tokens=len(self.tokens), target_tokens=len(self.tokens) - self.offset)
 
 
-def load_training_rows(task, *, enriched_extraction=False):
+def load_training_rows(task, *, training_dir=None):
     """Read the mixed training data and its aligned metadata in one pass."""
     data_hash, metadata_hash = hashlib.sha256(), hashlib.sha256()
     rows, ids, prompts = [], set(), set()
     desktop = desktop_system_prompt()
     rosters = {}
     records_path, metadata_path = TRAINING_FILE, TRAINING_METADATA
-    if enriched_extraction:
-        records_path = ENRICHED_TRAIN_DIR / "train.jsonl"
-        metadata_path = ENRICHED_TRAIN_DIR / "train.metadata.jsonl"
+    if training_dir is not None:
+        records_path = training_dir / "train.jsonl"
+        metadata_path = training_dir / "train.metadata.jsonl"
     with records_path.open("rb") as records, metadata_path.open("rb") as metadata:
         for row, (raw, meta) in enumerate(zip_longest(records, metadata), 1):
             if raw is None or meta is None:
@@ -176,20 +182,26 @@ def partition_rows(rows, config):
 def prepare_training_data(config):
     rows, source = load_training_rows(config.task)
     optimizer, validation = partition_rows(rows, config)
-    if config.enriched_extraction:
-        enriched, enriched_source = load_training_rows(config.task, enriched_extraction=True)
+    if config.enriched_extraction or config.conversational_extraction:
+        variant = "conversational" if config.conversational_extraction else "enriched"
+        directory = CONVERSATIONAL_TRAIN_DIR if config.conversational_extraction else ENRICHED_TRAIN_DIR
+        alternate, alternate_source = load_training_rows(config.task, training_dir=directory)
 
         def alignment(rows):
             return [(row.case.row, row.case.id, row.category) for row in rows]
 
-        if alignment(rows) != alignment(enriched):
-            raise ValueError("enriched extraction rows must match canonical row numbers, IDs and scenario categories")
+        if alignment(rows) != alignment(alternate):
+            raise ValueError(f"{variant} extraction rows must match canonical row numbers, IDs and scenario categories")
+        if config.conversational_extraction and any(
+            canonical.assistant != rewritten.assistant for canonical, rewritten in zip(rows, alternate)
+        ):
+            raise ValueError("conversational extraction labels must match canonical labels")
         reserved = {row.case.id for row in validation}
-        optimizer = [row for row in enriched if row.case.id not in reserved]
+        optimizer = [row for row in alternate if row.case.id not in reserved]
         validation_prompts = {normalize(row.case.messages[1]["content"]) for row in validation}
         if any(normalize(row.case.messages[1]["content"]) in validation_prompts for row in optimizer):
-            raise ValueError("enriched optimizer prompts overlap canonical validation")
-        source = dict(enriched_source, canonical_validation_source=source)
+            raise ValueError(f"{variant} optimizer prompts overlap canonical validation")
+        source = dict(alternate_source, canonical_validation_source=source)
     return optimizer, validation, source
 
 

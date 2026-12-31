@@ -582,7 +582,7 @@ def enrich_extraction_rows(rows, seen, seed):
         rows[index] = ({"messages": messages}, {**details, "family": family})
 
 
-def catalog_rows(seed, *, enrich_extraction=False):
+def catalog_rows(seed, *, enrich_extraction=False, extraction_requests=None):
     rng = random.Random(seed)
     seen = excluded_prompts()
     systems = {"desktop": v1.desktop_system_prompt(), "extraction": extract.SYSTEM_PROMPT}
@@ -637,6 +637,8 @@ def catalog_rows(seed, *, enrich_extraction=False):
                     source_id = rng.choice(WHEN2CALL[category])
                     details["pattern_source"] = f"nvidia/When2Call/train_sft/train/{source_id}"
                 if add(task, category, family, text, answer, system, **details):
+                    if task == "extraction" and extraction_requests is not None:
+                        extraction_requests[rows[-1][1]["id"]] = request
                     break
             else:
                 raise RuntimeError(f"exhausted unique {task} prompts for {category}")

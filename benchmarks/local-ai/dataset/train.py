@@ -74,8 +74,11 @@ def parse_args(argv=None):
                         help="adapt the final layer, or also the preceding layer's MLP")
     parser.add_argument("--scenario-balanced", action="store_true",
                         help="stratify extraction validation and optimizer updates by scenario category")
-    parser.add_argument("--enriched-extraction", action="store_true",
-                        help="use the enriched extraction optimizer data with canonical training-split validation")
+    optimizer_data = parser.add_mutually_exclusive_group()
+    optimizer_data.add_argument("--enriched-extraction", action="store_true",
+                                help="use enriched extraction optimizer data with canonical training-split validation")
+    optimizer_data.add_argument("--conversational-extraction", action="store_true",
+                                help="use conversational extraction optimizer data with canonical training-split validation")
     parser.add_argument("--dry-run", action="store_true", help="estimate work without loading MLX or creating a run")
     parser.add_argument("--allow-battery", action="store_true")
     parser.add_argument("--max-battery-minutes", type=positive_int, default=DEFAULT_BATTERY_MINUTES)
@@ -85,8 +88,8 @@ def parse_args(argv=None):
     args.ranks = sweep_values(parser, args.ranks, positive_int)
     if args.steps is None and args.epochs is None:
         args.steps = 200
-    if args.task != "extraction" and (args.scenario_balanced or args.enriched_extraction):
-        parser.error("--scenario-balanced and --enriched-extraction require --task extraction")
+    if args.task != "extraction" and (args.scenario_balanced or args.enriched_extraction or args.conversational_extraction):
+        parser.error("--scenario-balanced, --enriched-extraction and --conversational-extraction require --task extraction")
     if args.validation_size < MIN_VALIDATION_ROWS[args.task]:
         parser.error(f"--validation-size must be at least {MIN_VALIDATION_ROWS[args.task]} for {args.task}")
     if not 0 <= args.seed <= 2**32 - 1:
@@ -111,11 +114,12 @@ def make_plan(args):
             validation_size=args.validation_size, patience=args.patience or None, seed=args.seed,
             learning_rate=rate, rank=rank, scenario_balanced=args.scenario_balanced,
             enriched_extraction=args.enriched_extraction, layers=args.layers, model=args.model,
+            conversational_extraction=args.conversational_extraction,
         ))
         for index, (rate, rank) in enumerate(product(args.learning_rates, args.ranks), start=1)
     ]
     audit = {}
-    if args.scenario_balanced or args.enriched_extraction:
+    if args.scenario_balanced or args.enriched_extraction or args.conversational_extraction:
         from training_engine import TrialConfig, prepare_training_data, scenario_counts, training_interval_counts
 
         config = TrialConfig(output=Path("unused"), **trials[0]["config"])
