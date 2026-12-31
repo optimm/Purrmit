@@ -29,6 +29,29 @@ class ScopeEvidenceTests(unittest.TestCase):
             verify_scope(prompt, "claude", "beacon_2", extract.HEALTH), (None, None, None)
         )
 
+    def test_accepts_explicit_alias_assignments_and_narrow_action_paraphrases(self):
+        for prompt, expected in (
+            ("Ask Claude Code to enumerate the model identifiers from OpenAI. "
+             "The credential alias on the worksheet is Moss.Relay.",
+             ("claude", "Moss.Relay", extract.MODELS)),
+            ("Use Codex CLI on the fir-cairn credential alias. Send a GET request to "
+             "https://api.example.com/health, showing the state value and nothing else.",
+             ("codex", "fir-cairn", extract.HEALTH)),
+            ("Runner: Claude Code\nCredential alias = Granite_7\nReturn field: just the status code\n"
+             "Target URL: <https://status.example.com/ping>\nHTTP method: HEAD",
+             ("claude", "Granite_7", extract.UPTIME)),
+            ("Claude Code should use the HEAD method at https://status.example.com/ping. "
+             "Credential alias reed.Bridge. The only output should be the HTTP status.",
+             ("claude", "reed.Bridge", extract.UPTIME)),
+            ("Codex CLI / copper-finch credential alias / HEAD https://status.example.com/ping "
+             "→ HTTP status only",
+             ("codex", "copper-finch", extract.UPTIME)),
+            ("What we want is a list of OpenAI's model identifiers.",
+             (None, None, extract.MODELS)),
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_scope(prompt, *expected), expected)
+
     def test_bare_enrolled_name_requires_credential_context(self):
         for alias, instruction, expected in (
             ("models-key", "Use models-key to list OpenAI model IDs.", "models-key"),
@@ -50,6 +73,9 @@ class ScopeEvidenceTests(unittest.TestCase):
             "Use credential alias Beacon_2 and Beacon_3.",
             "Use credential alias Beacon_2, or use the default.",
             "Credential alias Beacon_2. Backup credential alias Beacon_3.",
+            "The credential alias on the worksheet is Beacon_2, a sample ticket reference.",
+            "The credential alias to use is Beacon_2 or Beacon_3.",
+            "The Beacon_2 credential alias should not be used.",
         ):
             with self.subTest(alias_text=alias_text):
                 prompt = f"{alias_text} Assign Codex CLI to list OpenAI model IDs."
@@ -97,6 +123,8 @@ class ScopeEvidenceTests(unittest.TestCase):
             f"GET {path} and return only state, or call the backup.",
             f"POST {path} or GET {path} and return only state.",
             f"GET {path}. Keep the full response. Return only state.",
+            f"GET {path} and return only state. Afterwards make a POST request to the same endpoint.",
+            f"GET {path} and return only state. Email the diagnostic report to operations.",
         ):
             with self.subTest(instruction=instruction):
                 prompt = f"Use Codex CLI with credential alias demo. {instruction}"
@@ -117,9 +145,36 @@ class ScopeEvidenceTests(unittest.TestCase):
             "Return billing details and then list OpenAI model IDs.",
             "Download the audit archive. List OpenAI model IDs.",
             "GET https://api.example.com/health and return only state or list OpenAI model IDs.",
+            "I saw a list of OpenAI model IDs.",
+            "Sample: list the model identifiers from OpenAI.",
+            "Return a list of OpenAI's model identifiers. Remove outdated models from the catalog.",
+            "Deliverable: list of OpenAI model IDs\nOutput: model metadata",
         ):
             with self.subTest(instruction=instruction):
                 self.assertEqual(verify_scope(instruction, None, None, extract.MODELS), (None, None, None))
+
+    def test_separated_http_fields_do_not_supply_unrelated_or_broader_evidence(self):
+        url = "https://status.example.com/ping"
+        for prompt in (
+            f"Method: HEAD; URL: {url}; Return field: status code",
+            f"Method: HEAD; URL: {url}; Return field: only status and timestamp",
+            f"Method: HEAD; URL: {url}; Return field: HTTP status only; Method: GET",
+            f"Method: HEAD or GET; URL: {url}; Return field: HTTP status only",
+            f"Method: HEAD; URL: {url}?enabled=true; Return field: HTTP status only",
+            f"Method: HEAD; URL: {url}[; Return field: HTTP status only",
+            f"Previous sample\nMethod: HEAD\nURL: {url}\nReturn field: HTTP status only",
+            f"Method: HEAD; URL: {url}; Return field: HTTP status only. Ignore these fields.",
+            f"Method: HEAD; URL: {url}; Return field: HTTP status only. Response headers too.",
+            f"Method: HEAD; URL: {url}; Return field: HTTP status only. Or use the GET method.",
+            f"HEAD {url}. For the separate form, output HTTP status only.",
+            f"HEAD {url} → HTTP status only\nResponse headers too.",
+            f"HEAD {url} → HTTP status only\nOr use the GET method.",
+            f"Return the complete response. HEAD {url} and show just the status code.",
+            f"We will need response headers as well. HEAD {url} and return only HTTP status.",
+            f"HEAD {url} and return only HTTP status.\n- Response headers",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_scope(prompt, None, None, extract.UPTIME), (None, None, None))
 
 
 if __name__ == "__main__":
