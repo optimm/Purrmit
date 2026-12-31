@@ -82,7 +82,8 @@ def summarize_replay(cases, rows):
     }
 
 
-def replay_cache(path, cases, dataset_sha256):
+def load_cached_extractions(path, cases, dataset_sha256):
+    """Read raw responses and validate their dataset and extraction case identities."""
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         (identity_json,), = db.execute("SELECT identity FROM metadata")
         identity = json.loads(identity_json)
@@ -95,20 +96,28 @@ def replay_cache(path, cases, dataset_sha256):
         raise ValueError(f"{path}: cache row is absent from the extraction cases: {min(unknown)}")
 
     rows = []
-    cleared_agents = []
     for case_id, case in cases.items():
         if case_id not in cached:
             continue
         row = cached[case_id]
         if any(row.get(key) != value for key, value in case.manifest().items()) or row.get("expected") != case.expected:
             raise ValueError(f"{path}: cached row does not match the dataset case: {case_id}")
-        raw = score(case, row["raw_output"])
+        rows.append((case, row["raw_output"]))
+    return identity, rows
+
+
+def replay_cache(path, cases, dataset_sha256):
+    identity, cached = load_cached_extractions(path, cases, dataset_sha256)
+    rows = []
+    cleared_agents = []
+    for case, raw_output in cached:
+        raw = score(case, raw_output)
         prompt = case.messages[1]["content"]
         guarded = abstain_on_unsupported_agent(prompt, raw["parsed"])
         if guarded != raw["parsed"]:
             revised = score(case, json.dumps(guarded))
             cleared_agents.append({
-                "id": case_id, "expected_agent": case.expected["agent"], "raw_agent": raw["parsed"]["agent"],
+                "id": case.id, "expected_agent": case.expected["agent"], "raw_agent": raw["parsed"]["agent"],
             })
         else:
             revised = raw

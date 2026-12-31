@@ -1,0 +1,92 @@
+import unittest
+
+from budget_evidence import verify_budgets
+
+
+class BudgetEvidenceTest(unittest.TestCase):
+    def test_matches_only_supplied_model_values(self):
+        prompt = "Offer up to four tries within a six-minute window."
+        self.assertEqual(verify_budgets(prompt, 4, 6), (4, 6))
+        self.assertEqual(verify_budgets(prompt, 4, 7), (4, None))
+        self.assertEqual(verify_budgets(prompt, 3, 6), (None, 6))
+        self.assertEqual(verify_budgets(prompt, None, 6), (None, 6))
+        self.assertEqual(verify_budgets(prompt, None, None), (None, None))
+
+    def test_preserves_explicit_values_for_separate_range_policy(self):
+        self.assertEqual(verify_budgets("Attempts: 0; Minutes: 42.", 0, 42), (0, 42))
+        self.assertEqual(
+            verify_budgets("Attempt cap: one hundred and two. Duration (in minutes): twenty-one.",
+                           102, 21),
+            (102, 21),
+        )
+        self.assertEqual(verify_budgets("Budget: -2 attempts for 1,250 minutes.", -2, 1250), (-2, 1250))
+
+    def test_recognizes_labels_and_upper_bounds(self):
+        scenarios = (
+            ("Number of tries = 5; lifetime (min): 12", (5, 12)),
+            ("Not more than five attempts in at most twelve whole minutes.", (5, 12)),
+            ("Five total calls, twelve minutes max.", (5, 12)),
+            ("Five requests and twelve minutes, whichever limit is reached first.", (5, 12)),
+            ("Attempts: five tickets; Duration: twelve.", (None, None)),
+        )
+        for prompt, expected in scenarios:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_budgets(prompt, 5, 12), expected)
+        self.assertEqual(verify_budgets("Single try. Twelve minutes.", 1, 12), (1, 12))
+
+    def test_clears_alternatives_and_ranges_independently(self):
+        scenarios = (
+            ("Use 4 or 6 tries in nine minutes.", (None, 9)),
+            ("Allow either four retries or six requests. Expire after nine minutes.", (None, 9)),
+            ("Set a 4–6 attempt range and give it nine minutes.", (None, 9)),
+            ("Allow four attempts for nine to eleven minutes.", (4, None)),
+            ("Allow four attempts and either nine minutes or 540 seconds.", (4, None)),
+            ("Allow four attempts. Duration is 9 minutes or until done.", (4, None)),
+            ("Choose either four attempts or nine minutes.", (None, None)),
+            ("Stop after four attempts or nine minutes, whichever occurs first.", (4, 9)),
+            ("Set a 4-attempt budget and confirm: four tries, nine minutes.", (4, 9)),
+            ("Set a 4-attempt budget and a separate 7-attempt budget. Expire in nine minutes.", (None, 9)),
+        )
+        for prompt, expected in scenarios:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_budgets(prompt, 4, 9), expected)
+
+    def test_rejects_fractional_or_nonminute_durations_without_conversion(self):
+        scenarios = (
+            "Allow three tries for 7.0 minutes.",
+            "Allow three tries for 7/2 minutes.",
+            "Allow three tries for seven minutes and a half.",
+            "Allow three tries for seven minutes thirty seconds.",
+            "Allow three tries for one hour and seven minutes.",
+            "Allow three tries for 420 seconds.",
+            "Allow three tries for at least seven minutes.",
+        )
+        for prompt in scenarios:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_budgets(prompt, 3, 7), (3, None))
+        self.assertEqual(verify_budgets("Allow 3.5 tries for seven minutes.", 3, 7), (None, 7))
+
+    def test_excludes_unrelated_and_withdrawn_limits(self):
+        scenarios = (
+            ("Ticket 5 was opened 8 minutes ago. Grant three attempts for a seven-minute window.", (3, 7)),
+            ("The logs show 3 attempts. A seven-minute window was requested.", (None, 7)),
+            ("Do not grant 3 attempts for 7 minutes.", (None, None)),
+            ("Grant three attempts. The previous seven-minute duration was withdrawn.", (3, None)),
+            ("The three attempts and seven minutes were withdrawn.", (None, None)),
+            ("Do not use the old 9 minutes. Grant three attempts for seven minutes.", (3, 7)),
+            ("Do not grant three attempts, but use a seven-minute duration.", (None, 7)),
+            ("Grant three attempts. Retry after seven minutes.", (3, None)),
+            ("The job has been running for seven minutes. Allow three attempts.", (3, None)),
+            ("The prior duration was nine minutes, set a seven-minute limit.", (None, 7)),
+            ("Grant three attempts. Seven minutes is just a placeholder.", (3, None)),
+        )
+        for prompt, expected in scenarios:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_budgets(prompt, 3, 7), expected)
+
+    def test_bool_values_are_never_retained(self):
+        self.assertEqual(verify_budgets("One try in one minute", True, True), (None, None))
+
+
+if __name__ == "__main__":
+    unittest.main()
