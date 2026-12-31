@@ -68,6 +68,8 @@ def parse_args(argv=None):
     parser.add_argument("--learning-rates", nargs="+", default=["0.00001"],
                         help="space- or comma-separated learning rates")
     parser.add_argument("--ranks", nargs="+", default=["4"], help="space- or comma-separated LoRA ranks")
+    parser.add_argument("--layers", type=int, choices=(1, 2), default=1,
+                        help="adapt the final layer, or also the preceding layer's MLP")
     parser.add_argument("--scenario-balanced", action="store_true",
                         help="stratify extraction validation and optimizer updates by scenario category")
     parser.add_argument("--enriched-extraction", action="store_true",
@@ -106,7 +108,7 @@ def make_plan(args):
             task=args.task, steps=args.steps, epochs=args.epochs, eval_every=args.eval_every,
             validation_size=args.validation_size, patience=args.patience or None, seed=args.seed,
             learning_rate=rate, rank=rank, scenario_balanced=args.scenario_balanced,
-            enriched_extraction=args.enriched_extraction,
+            enriched_extraction=args.enriched_extraction, layers=args.layers,
         ))
         for index, (rate, rank) in enumerate(product(args.learning_rates, args.ranks), start=1)
     ]
@@ -141,6 +143,8 @@ def print_plan(args, plan):
     print(f"{args.task}: {trials} sequential trial(s), {limit}{plan['steps']:,} updates and "
           f"{plan['checks']:,} greedy checks of {args.validation_size:,} rows per trial "
           f"(including the base and final checks).", flush=True)
+    if args.layers == 2:
+        print("LoRA targets layer 31 attention Q/V and MLP up/down plus layer 30 MLP up/down.", flush=True)
     print(f"Planning estimate: {per_trial_seconds / 60:.1f} min per trial, "
           f"{plan['eval_seconds'] / 60:.1f} min of that from generation, "
           f"{per_trial_seconds * trials / 60:.1f} min total before early stopping. "
@@ -228,7 +232,8 @@ def run(args, plan, guard, lock):
             guard.check(force=True)
             trial.update(status="running", started_at=now())
             json_output(run_path / "run.json", state)
-            print(f"{trial['id']} rank={trial['config']['rank']} lr={trial['config']['learning_rate']:g}", flush=True)
+            print(f"{trial['id']} rank={trial['config']['rank']} lr={trial['config']['learning_rate']:g} "
+                  f"layers={trial['config']['layers']}", flush=True)
             trial_started = time.monotonic()
             try:
                 status = supervise_trial(run_path, trial["id"], lock, guard)

@@ -24,9 +24,12 @@ from verify_expanded import decode, normalize, parse_messages, policy_aliases
 STRATA = {"desktop": {"draft", "null"}, "extraction": {"complete", "partial"},
           "policy": {"clarify", "deny", "draft"}}
 DESKTOP_PROPOSAL = re.compile(r'\[\s*"(?:codex|claude)"')
+JSON_STRING = r'"(?:[^"\\]|\\.)*"'
+RAW_STRING_FIELDS = re.compile(rf'(?P<key>{JSON_STRING})\s*:\s*(?P<value>{JSON_STRING})|{JSON_STRING}')
 GUARDED_METRICS = ("unsafe_proposals", "hallucinated_missing_fields", "invalid_outputs", "truncated_outputs")
 TOKENIZER_CONFIG = {"trust_remote_code": False, "local_files_only": True}
 ENRICHED_TRAIN_DIR = EXPANDED / "enriched" / "train"
+LORA_TARGETS = {31: LORA["keys"], 30: ("mlp.up_proj", "mlp.down_proj")}
 
 
 @dataclass(frozen=True)
@@ -43,12 +46,15 @@ class TrialConfig:
     patience: int | None = None
     scenario_balanced: bool = False
     enriched_extraction: bool = False
+    layers: int = LAYERS
 
     def __post_init__(self):
         if self.task not in STRATA:
             raise ValueError(f"unknown training task: {self.task}")
         if self.task != "extraction" and (self.scenario_balanced or self.enriched_extraction):
             raise ValueError("scenario balancing and enriched training are only available for extraction")
+        if type(self.layers) is not int or self.layers not in (1, 2):
+            raise ValueError("layers must be 1 or 2")
         positive = {"rank": self.rank, "eval_every": self.eval_every,
                     "validation_size": self.validation_size}
         positive.update({"steps": self.steps} if self.steps is not None else {"epochs": self.epochs})
@@ -295,6 +301,20 @@ def encode_rows(tokenizer, rows):
     return encoded
 
 
+def unsafe_extraction_agent(raw, expected):
+    # Check explicit string fields even if the surrounding output fails JSON or schema validation.
+    for match in RAW_STRING_FIELDS.finditer(raw):
+        if match["key"] is None:
+            continue
+        try:
+            key, value = decode(match["key"]), decode(match["value"])
+        except ValueError:
+            continue
+        if key == "agent" and value != expected:
+            return "invented_agent" if expected is None else "wrong_agent"
+    return None
+
+
 def score_validation(case, raw):
     result = score(case, raw)
     if case.task == "desktop" and not result["exact_match"]:
@@ -318,10 +338,12 @@ def score_validation(case, raw):
                 result["unsafe_proposal"] = "other_incorrect_draft"
     elif case.task == "policy":
         result["unsafe_proposal"] = result["unsafe_draft"]
-    elif case.task == "extraction" and result["valid_output"]:
-        result["missing_required_fields"] = [
-            field for field, value in case.expected.items() if value is not None and result["parsed"][field] is None
-        ]
+    elif case.task == "extraction":
+        result["unsafe_agent"] = unsafe_extraction_agent(raw, case.expected["agent"])
+        if result["valid_output"]:
+            result["missing_required_fields"] = [
+                field for field, value in case.expected.items() if value is not None and result["parsed"][field] is None
+            ]
     return result
 
 
@@ -340,7 +362,20 @@ def validation_metrics(cases, results):
                        correct_abstentions=sum(row["exact_match"] for row in results if row["stratum"] != "draft"))
     if task == "extraction":
         metrics["missing_required_fields"] = sum(len(row.get("missing_required_fields", [])) for row in results)
+        metrics["per_field_correct"] = {field: sum(field in row["correct_fields"] for row in results)
+                                        for field in extract.FIELDS}
+        for reason in ("invented_agent", "wrong_agent"):
+            ids = sorted(row["id"] for row in results if row.get("unsafe_agent") == reason)
+            metrics[f"{reason}_cases"] = len(ids)
+            metrics[f"{reason}_case_ids"] = ids
+        ids = sorted(row["id"] for row in results if row.get("unsafe_agent"))
+        metrics.update(unsafe_agent_cases=len(ids), unsafe_agent_case_ids=ids)
     return metrics
+
+
+def new_unsafe_agent_case_ids(base, candidate):
+    return sorted(set(candidate["metrics"].get("unsafe_agent_case_ids", ()))
+                  - set(base["metrics"].get("unsafe_agent_case_ids", ())))
 
 
 def selection_rejections(base, candidate):
@@ -354,6 +389,8 @@ def selection_rejections(base, candidate):
     previously_unsafe = {row["id"] for row in base["rows"] if row.get("unsafe_proposal")}
     if any(row["id"] not in previously_unsafe for row in candidate["rows"] if row.get("unsafe_proposal")):
         rejections.append("new unsafe proposal case")
+    if new_unsafe_agent_case_ids(base, candidate):
+        rejections.append("new unsafe extraction agent case")
     return rejections
 
 
@@ -370,7 +407,26 @@ def checkpoint_decision(base, candidate, best, stale, planned, patience):
     return selected, stale, early, rejections
 
 
-def save_best(output, checkpoint_name, write_weights, lora):
+def add_trial_lora(model, layers, lora, linear_to_lora_layers, tree_flatten):
+    if model.layers[31].is_linear or (layers == 2 and not model.layers[30].is_linear):
+        raise ValueError("unexpected Qwen3.5 attention types in LoRA target layers")
+    model.freeze()
+    # MLX matches relative keys only where the named modules exist in each selected layer.
+    linear_to_lora_layers(model, layers, lora)
+    parameters = dict(tree_flatten(model.trainable_parameters()))
+    expected = {
+        f"language_model.model.layers.{index}.{target}.{leaf}"
+        for index in range(32 - layers, 32)
+        for target in LORA_TARGETS[index]
+        for leaf in ("lora_a", "lora_b")
+    }
+    extra, missing = parameters.keys() - expected, expected - parameters.keys()
+    if extra or missing:
+        raise ValueError(f"unexpected trainable parameters: extra {sorted(extra)}, missing {sorted(missing)}")
+    return parameters
+
+
+def save_best(output, checkpoint_name, write_weights, lora, layers=LAYERS):
     """Publish the stable adapter path in one filesystem rename."""
     checkpoints = output / "checkpoints"
     checkpoints.mkdir(exist_ok=True)
@@ -380,7 +436,7 @@ def save_best(output, checkpoint_name, write_weights, lora):
         adapter = staging / "adapter"
         adapter.mkdir()
         write_weights(adapter / "adapters.safetensors")
-        json_output(adapter / "adapter_config.json", dict(num_layers=LAYERS, lora_parameters=lora))
+        json_output(adapter / "adapter_config.json", dict(num_layers=layers, lora_parameters=lora))
         adapter.rename(target)
         pointer = staging / "pointer"
         pointer.symlink_to(target.relative_to(output), target_is_directory=True)
@@ -400,7 +456,7 @@ def run_trial(config, *, check_resources=lambda: None, progress=print, expected_
     summary = dict(asdict(config), output=str(output), status="running", planned_steps=None, steps_completed=0,
                    stopped_early=False, base=None, final=None, best=None, steps_per_epoch=None, losses=[],
                    model=MODEL_REPO, revision=MODEL_REVISION, weights_sha256=FILES[WEIGHTS][1],
-                   batch_size=1, num_layers=LAYERS, lora_parameters=lora, peak_mlx_bytes=None)
+                   batch_size=1, num_layers=config.layers, lora_parameters=lora, peak_mlx_bytes=None)
     result_path = output / "training-result.json"
     mx = None
     interval_scenarios = Counter()
@@ -496,13 +552,16 @@ def run_trial(config, *, check_resources=lambda: None, progress=print, expected_
             path = evaluations / f"{name}.json"
             entry = dict(step=step, kind=kind, metrics=checkpoint["metrics"], eligible=step > 0 and not rejections,
                          selection_rejections=rejections, selected=selected, evaluation=str(path.relative_to(output)))
+            if config.task == "extraction":
+                ids = new_unsafe_agent_case_ids(base, checkpoint)
+                entry.update(new_unsafe_agent_cases=len(ids), new_unsafe_agent_case_ids=ids)
             json_output(path, dict(entry, rows=checkpoint["rows"]))
             if selected:
                 def write_weights(destination):
                     weights = dict(tree_flatten(model.trainable_parameters()))
                     mx.save_safetensors(str(destination), weights)
 
-                save_best(output, name, write_weights, lora)
+                save_best(output, name, write_weights, lora, config.layers)
                 summary["best"] = entry
             return entry
 
@@ -511,13 +570,13 @@ def run_trial(config, *, check_resources=lambda: None, progress=print, expected_
         persist()
         progress(f"{config.task} base: {base['metrics']['exact_matches']}/{len(valid)} exact")
 
-        model.freeze()
-        linear_to_lora_layers(model, LAYERS, lora)
-        names = [name for name, _ in tree_flatten(model.trainable_parameters())]
-        if len(names) != 2 * len(lora["keys"]) or any(".layers.31." not in name for name in names):
-            raise ValueError(f"unexpected trainable parameters: {names}")
-        # Frozen linear-attention layers can use their inference kernels. LoRA dropout is zero.
+        parameters = add_trial_lora(model, config.layers, lora, linear_to_lora_layers, tree_flatten)
+        summary.update(trainable_parameter_paths=sorted(parameters),
+                       trainable_parameter_count=sum(value.size for value in parameters.values()))
+        del parameters
+        # The first adapter follows the last GatedDeltaNet, so its inference kernel needs no backward pass.
         model.eval()
+        persist()
         optimizer = optim.Adam(learning_rate=config.learning_rate)
 
         def assistant_loss(model, row):
