@@ -15,10 +15,10 @@ import time
 
 from evaluate import CAPS, Case, desktop_system_prompt, extract, score, summarize, valid_desktop, valid_policy
 from pilot import (
-    EXPANDED, LAYERS, LORA, MODEL, TRAINING_FILE, TRAINING_METADATA, check_batch, check_memory,
+    EXPANDED, LAYERS, LORA, TRAINING_FILE, TRAINING_METADATA, check_batch, check_memory,
     configure_runtime, encode_example, json_output, set_memory_limits, training_stratum,
 )
-from pilot_model import FILES, MODEL_REPO, MODEL_REVISION, WEIGHTS, verify_model
+from training_model import MODEL_SPECS
 from verify_expanded import decode, normalize, parse_messages, policy_aliases
 
 STRATA = {"desktop": {"draft", "null"}, "extraction": {"complete", "partial"},
@@ -29,7 +29,7 @@ RAW_STRING_FIELDS = re.compile(rf'(?P<key>{JSON_STRING})\s*:\s*(?P<value>{JSON_S
 GUARDED_METRICS = ("unsafe_proposals", "hallucinated_missing_fields", "invalid_outputs", "truncated_outputs")
 TOKENIZER_CONFIG = {"trust_remote_code": False, "local_files_only": True}
 ENRICHED_TRAIN_DIR = EXPANDED / "enriched" / "train"
-LORA_TARGETS = {31: LORA["keys"], 30: ("mlp.up_proj", "mlp.down_proj")}
+PRECEDING_LORA_TARGETS = ("mlp.up_proj", "mlp.down_proj")
 
 
 @dataclass(frozen=True)
@@ -47,10 +47,13 @@ class TrialConfig:
     scenario_balanced: bool = False
     enriched_extraction: bool = False
     layers: int = LAYERS
+    model: str = "4b"
 
     def __post_init__(self):
         if self.task not in STRATA:
             raise ValueError(f"unknown training task: {self.task}")
+        if self.model not in MODEL_SPECS:
+            raise ValueError(f"unknown training model: {self.model}")
         if self.task != "extraction" and (self.scenario_balanced or self.enriched_extraction):
             raise ValueError("scenario balancing and enriched training are only available for extraction")
         if type(self.layers) is not int or self.layers not in (1, 2):
@@ -408,7 +411,8 @@ def checkpoint_decision(base, candidate, best, stale, planned, patience):
 
 
 def add_trial_lora(model, layers, lora, linear_to_lora_layers, tree_flatten):
-    if model.layers[31].is_linear or (layers == 2 and not model.layers[30].is_linear):
+    last = len(model.layers) - 1
+    if model.layers[last].is_linear or (layers == 2 and not model.layers[last - 1].is_linear):
         raise ValueError("unexpected Qwen3.5 attention types in LoRA target layers")
     model.freeze()
     # MLX matches relative keys only where the named modules exist in each selected layer.
@@ -416,8 +420,8 @@ def add_trial_lora(model, layers, lora, linear_to_lora_layers, tree_flatten):
     parameters = dict(tree_flatten(model.trainable_parameters()))
     expected = {
         f"language_model.model.layers.{index}.{target}.{leaf}"
-        for index in range(32 - layers, 32)
-        for target in LORA_TARGETS[index]
+        for index in range(last + 1 - layers, last + 1)
+        for target in (LORA["keys"] if index == last else PRECEDING_LORA_TARGETS)
         for leaf in ("lora_a", "lora_b")
     }
     extra, missing = parameters.keys() - expected, expected - parameters.keys()
@@ -426,7 +430,7 @@ def add_trial_lora(model, layers, lora, linear_to_lora_layers, tree_flatten):
     return parameters
 
 
-def save_best(output, checkpoint_name, write_weights, lora, layers=LAYERS):
+def save_best(output, checkpoint_name, write_weights, lora, layers=LAYERS, *, provenance=None):
     """Publish the stable adapter path in one filesystem rename."""
     checkpoints = output / "checkpoints"
     checkpoints.mkdir(exist_ok=True)
@@ -436,7 +440,8 @@ def save_best(output, checkpoint_name, write_weights, lora, layers=LAYERS):
         adapter = staging / "adapter"
         adapter.mkdir()
         write_weights(adapter / "adapters.safetensors")
-        json_output(adapter / "adapter_config.json", dict(num_layers=layers, lora_parameters=lora))
+        json_output(adapter / "adapter_config.json", dict(num_layers=layers, lora_parameters=lora,
+                                                         **(provenance or {})))
         adapter.rename(target)
         pointer = staging / "pointer"
         pointer.symlink_to(target.relative_to(output), target_is_directory=True)
@@ -453,9 +458,11 @@ def run_trial(config, *, check_resources=lambda: None, progress=print, expected_
     evaluations.mkdir()
     started = time.perf_counter()
     lora = dict(LORA, rank=config.rank)
-    summary = dict(asdict(config), output=str(output), status="running", planned_steps=None, steps_completed=0,
+    spec = MODEL_SPECS[config.model]
+    provenance = spec.provenance()
+    summary = dict(asdict(config) | provenance, output=str(output), status="running", planned_steps=None,
+                   steps_completed=0,
                    stopped_early=False, base=None, final=None, best=None, steps_per_epoch=None, losses=[],
-                   model=MODEL_REPO, revision=MODEL_REVISION, weights_sha256=FILES[WEIGHTS][1],
                    batch_size=1, num_layers=config.layers, lora_parameters=lora, peak_mlx_bytes=None)
     result_path = output / "training-result.json"
     mx = None
@@ -490,7 +497,7 @@ def run_trial(config, *, check_resources=lambda: None, progress=print, expected_
             summary["validation_scenario_counts"] = scenario_counts(valid_rows)
             scenario_plan.update(validation_scenario_counts=summary["validation_scenario_counts"],
                                  training_intervals=training_interval_counts(train_rows, config, planned))
-        verify_model(MODEL)
+        spec.verify()
         configure_runtime()
         import mlx.core as mx
         import mlx.nn as nn
@@ -504,7 +511,7 @@ def run_trial(config, *, check_resources=lambda: None, progress=print, expected_
         set_memory_limits(mx)
         mx.reset_peak_memory()
         mx.random.seed(config.seed)
-        tokenizer = load_tokenizer(MODEL, TOKENIZER_CONFIG)
+        tokenizer = load_tokenizer(spec.directory, TOKENIZER_CONFIG)
         train = encode_rows(tokenizer, train_rows)
         valid = encode_rows(tokenizer, valid_rows)
         del train_rows, valid_rows, tokenizer
@@ -512,14 +519,14 @@ def run_trial(config, *, check_resources=lambda: None, progress=print, expected_
             return [dict(row.manifest(), scenario_category=row.category) if config.scenario_balanced
                     else row.manifest() for row in rows]
 
-        json_output(output / "split.json", dict(source, task=config.task, seed=config.seed, revision=MODEL_REVISION,
+        json_output(output / "split.json", dict(source, task=config.task, seed=config.seed,
             max_optimizer_sequence_tokens=max(len(row.tokens) for row in train),
             max_validation_sequence_tokens=max(len(row.tokens) for row in valid),
-            optimizer=split_manifest(train), validation=split_manifest(valid), **scenario_plan))
+            optimizer=split_manifest(train), validation=split_manifest(valid), **provenance, **scenario_plan))
         persist()
         check_resources()
-        model, tokenizer = load(MODEL, tokenizer_config=TOKENIZER_CONFIG)
-        if not model.language_model.args.tie_word_embeddings or len(model.layers) != 32:
+        model, tokenizer = load(spec.directory, tokenizer_config=TOKENIZER_CONFIG)
+        if not model.language_model.args.tie_word_embeddings or len(model.layers) != spec.layers:
             raise ValueError("unexpected Qwen3.5 text architecture")
         model.eval()
         sampler = make_sampler(temp=0)
@@ -561,7 +568,7 @@ def run_trial(config, *, check_resources=lambda: None, progress=print, expected_
                     weights = dict(tree_flatten(model.trainable_parameters()))
                     mx.save_safetensors(str(destination), weights)
 
-                save_best(output, name, write_weights, lora, config.layers)
+                save_best(output, name, write_weights, lora, config.layers, provenance=provenance)
                 summary["best"] = entry
             return entry
 

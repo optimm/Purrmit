@@ -20,6 +20,7 @@ from pilot import PILOT, TRAINING_METADATA, json_output
 from report import write_report
 from training_guard import (DEFAULT_BATTERY_MINUTES, DEFAULT_BATTERY_PERCENT, MAX_BATTERY_MINUTES,
                             MIN_BATTERY_PERCENT, GuardTriggered, TrainingGuard)
+from training_model import MODEL_SPECS
 
 RUNS = PILOT / "runs"
 BASE_SECONDS_PER_CASE = {"desktop": 0.965, "extraction": 1.474, "policy": 0.674}
@@ -57,6 +58,7 @@ def sweep_values(parser, values, converter):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=BASE_SECONDS_PER_CASE, required=True)
+    parser.add_argument("--model", choices=MODEL_SPECS, default="4b", help="pinned local base (default: 4b)")
     length = parser.add_mutually_exclusive_group()
     length.add_argument("--steps", type=positive_int)
     length.add_argument("--epochs", type=positive_int)
@@ -108,7 +110,7 @@ def make_plan(args):
             task=args.task, steps=args.steps, epochs=args.epochs, eval_every=args.eval_every,
             validation_size=args.validation_size, patience=args.patience or None, seed=args.seed,
             learning_rate=rate, rank=rank, scenario_balanced=args.scenario_balanced,
-            enriched_extraction=args.enriched_extraction, layers=args.layers,
+            enriched_extraction=args.enriched_extraction, layers=args.layers, model=args.model,
         ))
         for index, (rate, rank) in enumerate(product(args.learning_rates, args.ranks), start=1)
     ]
@@ -140,12 +142,14 @@ def print_plan(args, plan):
     per_trial_seconds = plan["steps"] + plan["eval_seconds"]
     trials = len(plan["trials"])
     limit = "up to " if args.epochs is not None else ""
-    print(f"{args.task}: {trials} sequential trial(s), {limit}{plan['steps']:,} updates and "
+    spec = MODEL_SPECS[args.model]
+    print(f"{args.task} on {spec.repo}: {trials} sequential trial(s), {limit}{plan['steps']:,} updates and "
           f"{plan['checks']:,} greedy checks of {args.validation_size:,} rows per trial "
           f"(including the base and final checks).", flush=True)
     if args.layers == 2:
-        print("LoRA targets layer 31 attention Q/V and MLP up/down plus layer 30 MLP up/down.", flush=True)
-    print(f"Planning estimate: {per_trial_seconds / 60:.1f} min per trial, "
+        print(f"LoRA targets layer {spec.layers - 1} attention Q/V and MLP up/down "
+              f"plus layer {spec.layers - 2} MLP up/down.", flush=True)
+    print(f"Planning estimate using 4B pilot timings: {per_trial_seconds / 60:.1f} min per trial, "
           f"{plan['eval_seconds'] / 60:.1f} min of that from generation, "
           f"{per_trial_seconds * trials / 60:.1f} min total before early stopping. "
           "Model verification, tokenization and setup are additional.", flush=True)
@@ -221,6 +225,7 @@ def run(args, plan, guard, lock):
         power=dict(allow_battery=args.allow_battery, max_battery_minutes=args.max_battery_minutes,
                    min_battery_percent=args.min_battery_percent),
     )
+    state.update(MODEL_SPECS[args.model].provenance())
     if "training_source" in plan:
         state["training_source"] = plan["training_source"]
     json_output(run_path / "run.json", state)

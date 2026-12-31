@@ -32,30 +32,38 @@ def verify_file(path, size, expected):
         raise ValueError(f"checksum mismatch: {path}")
 
 
-def verify_model(directory: Path, *, metadata_only=False):
+def verify_model(directory: Path, *, metadata_only=False, files=FILES):
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f"missing or invalid model directory: {directory}")
     for path in directory.iterdir():
-        if path.name not in FILES and path.name != WEIGHTS + ".part":
+        if path.is_symlink() or (path.name not in files and path.name != WEIGHTS + ".part"):
             raise ValueError(f"unexpected file in model directory: {path}")
-    for name, (size, checksum) in FILES.items():
+    for name, (size, checksum) in files.items():
         if name != WEIGHTS or not metadata_only:
             verify_file(directory / name, size, checksum)
 
 
-def fetch_model(directory: Path, *, metadata_only=False):
+def fetch_model(directory: Path, *, metadata_only=False, repo=MODEL_REPO, revision=MODEL_REVISION, files=FILES):
+    if directory.is_symlink():
+        raise ValueError(f"unexpected model directory symlink: {directory}")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for name, (size, checksum) in FILES.items():
+    for name, (size, checksum) in files.items():
         if metadata_only and name == WEIGHTS:
             continue
         path = directory / name
+        if path.is_symlink():
+            raise ValueError(f"unexpected model file symlink: {path}")
         if not path.exists():
             temporary = path.with_suffix(path.suffix + ".part")
+            if temporary.is_symlink() or (temporary.exists() and not temporary.is_file()):
+                raise ValueError(f"invalid temporary model file: {temporary}")
             if not temporary.exists() or temporary.stat().st_size != size:
                 print(f"Downloading {name} ({size:,} bytes)", flush=True)
                 subprocess.run([
                     "curl", "-fL", "--no-progress-meter", "--proto", "=https",
                     "--proto-redir", "=https", "--retry", "2", "--connect-timeout", "15",
                     "--max-time", "1200", "--limit-rate", "12M",
-                    f"https://huggingface.co/{MODEL_REPO}/resolve/{MODEL_REVISION}/{name}",
+                    f"https://huggingface.co/{repo}/resolve/{revision}/{name}",
                     "-o", str(temporary),
                 ], check=True)
             verify_file(temporary, size, checksum)
