@@ -42,9 +42,9 @@ var (
 	diagnosticAttempt       = regexp.MustCompile(diagnosticCap)
 	diagnosticMinute        = regexp.MustCompile(diagnosticTime)
 	diagnosticActor         = regexp.MustCompile(`\b(?:codex|claude)\b`)
-	diagnosticPrefix        = regexp.MustCompile(`^` + draftAgent)
-	diagnosticCommand       = regexp.MustCompile(`\b(?:list|show|read|get|check|look up|verify|delete|create|revoke|write|modify|deploy|send|fetch|run|access|use)\b`)
-	diagnosticGrant         = regexp.MustCompile(`^(?:please )?(?:let|allow|permit|authorize)(?: |$)`)
+	diagnosticPrefix        = regexp.MustCompile(`^(?:` + draftAgent + `|` + draftQuestion + `)`)
+	diagnosticCommand       = regexp.MustCompile(`\b(?:list|show|enumerate|read|get|check|look up|find|retrieve|verify|validate|confirm|delete|create|revoke|write|modify|deploy|send|fetch|run|access|use)\b`)
+	diagnosticGrant         = regexp.MustCompile(`^(?:please )?` + draftGrant + `(?: |$)`)
 	diagnosticAction        = regexp.MustCompile(`^` + draftAction + `$`)
 	diagnosticActionMention = regexp.MustCompile(`\b` + draftAction + `\b`)
 	diagnosticChoice        = regexp.MustCompile(`\b(?:or|and)\b`)
@@ -62,6 +62,13 @@ func clarificationQuestions(text string) []Question {
 
 	attempts, attemptStart := quantityReason(text, diagnosticAttempt, 10)
 	minutes, minuteStart := quantityReason(text, diagnosticMinute, 15)
+	// A fronted limit belongs to the budget, not the agent and action phrase.
+	// Keep the full request for quantity checks so duplicate limits still count.
+	if front, rest, ok := strings.Cut(text, ", "); ok && frontedBudget(front) {
+		text = rest
+		_, attemptStart = quantityReason(text, diagnosticAttempt, 10)
+		_, minuteStart = quantityReason(text, diagnosticMinute, 15)
+	}
 	actionArea := strings.Trim(text[:min(attemptStart, minuteStart)], " ,")
 	actionArea = strings.TrimSuffix(actionArea, " and")
 	agent, action := agentAndActionReasons(actionArea)
@@ -86,6 +93,11 @@ func clarificationQuestions(text string) []Question {
 		return []Question{instructionQuestion()}
 	}
 	return questions
+}
+
+func frontedBudget(text string) bool {
+	return strings.HasPrefix(text, "for ") && diagnosticMinute.FindString(text) == text ||
+		strings.HasPrefix(text, "with ") && diagnosticAttempt.FindString(text) == text
 }
 
 func instructionQuestion() Question {

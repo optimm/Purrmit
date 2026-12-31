@@ -71,22 +71,36 @@ func NewLocalClient() *http.Client {
 const Prompt = permissionDraftPrompt
 
 const (
-	draftAgent  = `(?:please )?(?:(?:let|allow|permit|authorize) )?(?P<agent>codex(?: cli)?|claude(?: code)?)(?: to| can| may| should)? `
-	draftAction = `(?P<action>(?:list|show) (?:the )?openai (?:models|model ids)|` +
-		`(?:read|get|check|show|look up) (?:the )?(?:current |authenticated )?github (?:account )?(?:login|username|user name)|` +
-		`(?:read|get|check|show|look up) (?:the )?(?:current |authenticated )?gitlab (?:account )?(?:username|user name)|` +
-		`(?:verify|check) (?:the )?cloudflare (?:api )?token(?: verification (?:status|result|success))?)`
+	draftGrant     = `(?:let|allow|permit|authorize)`
+	draftAgentName = `(?P<agent>codex(?: cli)?|claude(?: code)?)`
+	draftAgent     = `(?:please )?(?:` + draftGrant + ` )?` + draftAgentName + `(?: to| can| may| should)? `
+	draftQuestion  = `(?:(?:can|could|may) ` + draftAgentName + ` (?:please )?|(?:can|could|may|would) (?:i|you) (?:please )?` + draftGrant + ` ` + draftAgentName + ` (?:to )?)`
+	draftRead      = `(?:read|get|check|show|look up|find|retrieve|fetch) (?:the )?`
+	draftToken     = `(?:the )?cloudflare (?:api )?token`
+	draftAction    = `(?P<action>(?:list|show|enumerate) (?:the )?(?:available )?(?:openai (?:models|model ids)|(?:models|model ids) (?:from|on) openai)|` +
+		draftRead + `(?:(?:current |authenticated )?github (?:account )?(?:login|username|user name)|(?:login|username|user name) (?:for|of) the (?:current |authenticated )?github account)|` +
+		draftRead + `(?:(?:current |authenticated )?gitlab (?:account )?(?:username|user name)|(?:username|user name) (?:for|of) the (?:current |authenticated )?gitlab account)|` +
+		`(?:verify|check|validate|confirm) ` + draftToken + `(?: verification (?:status|result|success))?|` +
+		`(?:check (?:if|whether)|verify that|confirm that) ` + draftToken + ` is valid)`
 	draftQuantity = `[1-9][0-9]?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen`
-	draftMinutes  = `(?:for (?:a )?)?(?P<minutes>` + draftQuantity + `)(?: minutes?|[- ]minute (?:time )?window)`
-	draftCap      = `(?:with )?(?:at most |up to |a maximum of |a cap of )?(?P<cap>` + draftQuantity + `) (?:attempts?|try|tries|requests?)`
+	draftDuration = `(?P<minutes>` + draftQuantity + `)(?: minutes?|[- ]minute (?:time )?window)`
+	draftAttempts = `(?:at most |up to |a maximum of |a cap of )?(?P<cap>` + draftQuantity + `) (?:attempts?|try|tries|requests?)`
+	draftMinutes  = `(?:for (?:a )?)?` + draftDuration
+	draftCap      = `(?:with )?` + draftAttempts
 	draftJoin     = `,? (?:and )?`
 )
 
 var (
-	durationFirstDraft = regexp.MustCompile(`^` + draftAgent + draftAction + ` ` + draftMinutes + draftJoin + draftCap + `[.!]?$`)
-	capFirstDraft      = regexp.MustCompile(`^` + draftAgent + draftAction + ` ` + draftCap + draftJoin + draftMinutes + `[.!]?$`)
-	draftPlainText     = regexp.MustCompile(`^[a-zA-Z0-9 ,.\-!]+$`)
-	draftOutput        = regexp.MustCompile(`^\["(codex|claude)","(openai|github|gitlab|cloudflare)",([1-9][0-9]?),([1-9][0-9]?)\]$`)
+	draftInstructions = []*regexp.Regexp{
+		regexp.MustCompile(`^` + draftAgent + draftAction + ` ` + draftMinutes + draftJoin + draftCap + `[.!]?$`),
+		regexp.MustCompile(`^` + draftAgent + draftAction + ` ` + draftCap + draftJoin + draftMinutes + `[.!]?$`),
+		regexp.MustCompile(`^` + draftQuestion + draftAction + ` ` + draftMinutes + draftJoin + draftCap + `\??$`),
+		regexp.MustCompile(`^` + draftQuestion + draftAction + ` ` + draftCap + draftJoin + draftMinutes + `\??$`),
+		regexp.MustCompile(`^for (?:a )?` + draftDuration + `, ` + draftAgent + draftAction + ` ` + draftCap + `[.!]?$`),
+		regexp.MustCompile(`^with ` + draftAttempts + `, ` + draftAgent + draftAction + ` ` + draftMinutes + `[.!]?$`),
+	}
+	draftPlainText = regexp.MustCompile(`^[a-zA-Z0-9 ,.\-!?]+$`)
+	draftOutput    = regexp.MustCompile(`^\["(codex|claude)","(openai|github|gitlab|cloudflare)",([1-9][0-9]?),([1-9][0-9]?)\]$`)
 )
 
 // Review validates the instruction locally and asks the loopback model to confirm
@@ -147,22 +161,29 @@ func Explicit(text string) (Draft, bool) {
 		return Draft{}, false
 	}
 	text = strings.Join(strings.Fields(strings.ToLower(text)), " ")
-	pattern := durationFirstDraft
-	match := pattern.FindStringSubmatch(text)
-	if match == nil {
-		pattern = capFirstDraft
-		match = pattern.FindStringSubmatch(text)
-		if match == nil {
-			return Draft{}, false
+	for _, pattern := range draftInstructions {
+		if match := pattern.FindStringSubmatch(text); match != nil {
+			return matchedDraft(pattern, match)
 		}
 	}
-	agent, _, _ := strings.Cut(match[pattern.SubexpIndex("agent")], " ")
+	return Draft{}, false
+}
+
+func matchedDraft(pattern *regexp.Regexp, match []string) (Draft, bool) {
+	// Question prefixes have two agent positions. Only one is populated.
+	var agent string
+	for index, name := range pattern.SubexpNames() {
+		if name == "agent" && match[index] != "" {
+			agent, _, _ = strings.Cut(match[index], " ")
+			break
+		}
+	}
 	draft := Draft{
 		Agent:   agent,
 		Cap:     draftNumber(match[pattern.SubexpIndex("cap")]),
 		Minutes: draftNumber(match[pattern.SubexpIndex("minutes")]),
 	}
-	action := match[pattern.SubexpIndex("action")]
+	action := " " + match[pattern.SubexpIndex("action")] + " "
 	for _, service := range []string{"openai", "github", "gitlab", "cloudflare"} {
 		if strings.Contains(action, " "+service+" ") {
 			draft.Integration = service
