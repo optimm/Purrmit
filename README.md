@@ -264,15 +264,18 @@ llama-server -m /path/to/Qwen3.5-2B-Q4_K_M.gguf \
 
 Model downloads and server starts require explicit action. Purrmit ships without model weights or a server executable, and drafting uses the loopback server. The manual wizard works without the server.
 
-Choose **Draft permissions** to review the request. Include one supported agent, one action, an attempt cap, and a duration in whole minutes. You can phrase the request as a question, such as “Can Claude Code look up the login for the authenticated GitHub account with two tries for five minutes?” Purrmit asks targeted questions for missing, ambiguous, or out-of-range fields before contacting the model. Edit the full request and choose **Review updated request**. Only a complete request in supported wording reaches the local server at `127.0.0.1:18473`. Keep credentials, Vault labels, profile names, and URLs out of the request. Run a server you control and trust because it can see the text. Purrmit does not persist request text.
+In **Strict wording**, choose **Draft permissions**. Include one supported agent, one action, an attempt cap, and a duration in whole minutes. You can phrase the request as a question, such as “Can Claude Code look up the login for the authenticated GitHub account with two tries for five minutes?” Purrmit asks targeted questions for missing, ambiguous, or out-of-range fields before contacting the model. Edit the full request and choose **Review updated request**. A complete request in supported wording reaches the local server at `127.0.0.1:18473`. A draft appears when the model agrees with Purrmit's independent check of all four values.
 
-You can review the same draft in a terminal. Pass the request on stdin and close the stream when it is complete. Add `--json` for a structured result with a `ready` or `clarify` status.
+Choose **Conversational request** for a natural or incomplete request. For example, “I want to see which models OpenAI offers. Can Codex handle that for me? A cap of three attempts sounds right.” Choose **Send to local model** to submit the original text to the same loopback server. Purrmit uses a limited English vocabulary to screen for potentially sensitive text and may ask you to shorten or reword a request. Keep credentials, Vault labels, profile names, URLs, and unrelated details out of both modes. Run a server you control and trust because it can see the text. Purrmit does not persist request text.
+
+Review each suggested value, confirm it or replace it, and enter any missing values. Choose **Review confirmed permissions** to check the resulting choices. In either mode, **Use draft** prefills the integration and limits in the usual setup flow. Choose your own credential and profile name, review the Vault policy and Touch ID settings, then save and connect separately. Each MCP session still requires native approval. Use the manual wizard for custom HTTPS endpoints or if drafting fails.
+
+You can review the same draft in a terminal. Pass the request on stdin and close the stream when it is complete. Add `--json` for a structured result with a `ready` or `clarify` status. With `--interpret --json`, the result has a `confirm` status and any unresolved fields are `null`. Confirm the suggested values and fill in missing ones when setting up the profile.
 
 ```sh
 printf '%s\n' 'Could you let Codex list the available models from OpenAI for 5 minutes with 3 attempts?' | purrmit agent draft
+printf '%s\n' 'Could Claude tell me who I am signed in as on GitHub? Give it five minutes, please.' | purrmit agent draft --interpret --json
 ```
-
-A draft appears only when the model agrees with Purrmit's independent check of the launcher, integration, attempt cap, and lifetime. Compare the draft with your intent. Use the manual wizard for custom HTTPS endpoints or if drafting fails. In the desktop, **Use draft** prefills the integration and limits in the usual setup flow. Choose your own credential and profile name, review the Vault policy and Touch ID settings, then save and connect separately. Each MCP session still requires native approval.
 
 ### Read a custom HTTPS API using a saved profile
 

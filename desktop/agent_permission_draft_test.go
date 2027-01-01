@@ -50,6 +50,28 @@ func TestExplicitPermissionDraft(t *testing.T) {
 	}
 }
 
+func TestValidatePermissionSuggestion(t *testing.T) {
+	var app App
+	for _, integration := range []string{"openai", "github", "gitlab", "cloudflare"} {
+		want := PermissionDraft{Agent: "claude", Integration: integration, Cap: 10, Minutes: 15}
+		if got, err := app.ValidatePermissionSuggestion(want); err != nil || got != want {
+			t.Fatalf("got %+v, %v, want %+v", got, err, want)
+		}
+	}
+	for _, draft := range []PermissionDraft{
+		{},
+		{Agent: "Codex", Integration: "github", Cap: 1, Minutes: 1},
+		{Agent: "codex", Integration: "custom", Cap: 1, Minutes: 1},
+		{Agent: "codex", Integration: "github", Cap: 11, Minutes: 1},
+		{Agent: "codex", Integration: "github", Cap: 1, Minutes: 16},
+		{Agent: "codex", Integration: "github", Cap: 1, Minutes: 0},
+	} {
+		if got, err := app.ValidatePermissionSuggestion(draft); err == nil || got != (PermissionDraft{}) {
+			t.Fatalf("accepted %+v as %+v, %v", draft, got, err)
+		}
+	}
+}
+
 func TestPermissionDraftRejectsInputBeforeSending(t *testing.T) {
 	client := &http.Client{Transport: draftRoundTripper(func(*http.Request) (*http.Response, error) {
 		t.Fatal("invalid input reached the transport")

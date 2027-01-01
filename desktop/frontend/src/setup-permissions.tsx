@@ -158,6 +158,12 @@ export function SetupPermissions({agent, draft, step, onStep, onSaved, onBusy, o
       setPolicy(current);
       setProfileNames(profiles.map(profile => profile.Name));
       setHasTouch(available);
+      if (draft && current) {
+        const reductions = [];
+        if (Number(cap) > current.Cap) reductions.push(`upstream attempt cap from ${cap} to ${current.Cap}`);
+        if (Number(minutes) > current.Minutes) reductions.push(`session lifetime from ${minutes} to ${current.Minutes} minutes`);
+        if (reductions.length) setFeedback({message: `The Vault usage policy reduced the ${reductions.join(' and ')}. Review the new limits before saving.`});
+      }
       setCap(value => Number(value) > (current?.Cap ?? 10) ? String(current?.Cap ?? 10) : value);
       setMinutes(value => Number(value) > (current?.Minutes ?? 15) ? String(current?.Minutes ?? 15) : value);
       const previous = selection?.scope;

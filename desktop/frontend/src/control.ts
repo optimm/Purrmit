@@ -49,6 +49,12 @@ export type DraftQuestion = {
 export type PermissionDraftReview =
   | { status: 'ready'; draft: AgentPermissionDraft }
   | { status: 'clarify'; questions: DraftQuestion[] };
+export type PermissionSuggestion = {
+  agent: Agent | null;
+  action: AgentPermissionDraft['Integration'] | null;
+  attempts: number | null;
+  minutes: number | null;
+};
 export type LocalModelStatus = {
   State: 'idle' | 'downloading' | 'importing' | 'starting' | 'running' | 'stopping';
   Present: boolean;
@@ -121,6 +127,8 @@ declare global {
       ListAgentSessions: () => Promise<AgentSession[] | null>;
       RevokeAgentSession: (id: string) => Promise<void>;
       ReviewAgentPermissions: (text: string) => Promise<PermissionDraftReview>;
+      InterpretAgentPermissions: (text: string) => Promise<{ status: 'confirm'; fields: PermissionSuggestion }>;
+      ValidatePermissionSuggestion: (draft: AgentPermissionDraft) => Promise<AgentPermissionDraft>;
       LocalModelStatus: () => Promise<LocalModelStatus>;
       DownloadLocalModel: () => Promise<void>;
       ImportLocalModel: () => Promise<void>;
@@ -169,6 +177,32 @@ export async function reviewAgentPermissions(text: string): Promise<PermissionDr
     return review;
   }
   throw new Error('The local draft is invalid.');
+}
+
+export async function interpretAgentPermissions(text: string): Promise<PermissionSuggestion> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.InterpretAgentPermissions) throw new Error('The conversational draft assistant is unavailable.');
+  const result = await bridge.InterpretAgentPermissions(text);
+  const fields = result?.fields;
+  const validLimit = (value: number | null, max: number) =>
+    value === null || (Number.isInteger(value) && value >= 1 && value <= max);
+  if (result?.status !== 'confirm' || !fields ||
+      (fields.agent !== null && fields.agent !== 'codex' && fields.agent !== 'claude') ||
+      (fields.action !== null && fields.action !== 'openai' && !apiTemplates.some(item => item.id === fields.action)) ||
+      !validLimit(fields.attempts, 10) || !validLimit(fields.minutes, 15)) {
+    throw new Error('The local interpretation is invalid.');
+  }
+  return fields;
+}
+
+export async function validatePermissionSuggestion(draft: AgentPermissionDraft): Promise<void> {
+  const bridge = window.go?.main?.App;
+  if (!bridge?.ValidatePermissionSuggestion) throw new Error('Permission validation is unavailable.');
+  const checked = await bridge.ValidatePermissionSuggestion({ ...draft });
+  if (!checked || checked.Agent !== draft.Agent || checked.Integration !== draft.Integration ||
+      checked.Cap !== draft.Cap || checked.Minutes !== draft.Minutes) {
+    throw new Error('The confirmed permissions did not match the validation result.');
+  }
 }
 
 export async function localModelStatus(): Promise<LocalModelStatus> {

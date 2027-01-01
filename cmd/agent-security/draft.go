@@ -11,30 +11,58 @@ import (
 	"agent-security/internal/permissiondraft"
 )
 
-const agentDraftUsage = "Usage: purrmit agent draft [--json]\nRead one permission request from stdin until EOF."
+const agentDraftUsage = "Usage: purrmit agent draft [--interpret] [--json]\nRead one permission request from stdin until EOF."
 
-func runAgentDraft(ctx context.Context, args []string, input io.Reader, out io.Writer, review func(context.Context, string) (permissiondraft.Result, error)) error {
-	var asJSON bool
-	switch {
-	case len(args) == 0:
-	case len(args) == 1 && args[0] == "--json":
-		asJSON = true
-	case len(args) == 1 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help"):
+func runAgentDraft(ctx context.Context, args []string, input io.Reader, out io.Writer,
+	review func(context.Context, string) (permissiondraft.Result, error),
+	interpret func(context.Context, string) (permissiondraft.Suggestion, error),
+) error {
+	if len(args) == 1 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
 		_, err := fmt.Fprintln(out, agentDraftUsage)
 		return err
-	default:
-		return errors.New(agentDraftUsage)
 	}
+	flags := make(map[string]bool, 2)
+	for _, arg := range args {
+		if (arg != "--json" && arg != "--interpret") || flags[arg] {
+			return errors.New(agentDraftUsage)
+		}
+		flags[arg] = true
+	}
+	asJSON := flags["--json"]
 
 	text, err := readAgentDraft(ctx, input)
 	if err != nil {
 		return err
+	}
+	if flags["--interpret"] {
+		suggestion, err := interpret(ctx, text)
+		if err != nil {
+			return err
+		}
+		return writeAgentSuggestion(out, suggestion, asJSON)
 	}
 	result, err := review(ctx, text)
 	if err != nil {
 		return err
 	}
 	return writeAgentDraft(out, result, asJSON)
+}
+
+func writeAgentSuggestion(out io.Writer, suggestion permissiondraft.Suggestion, asJSON bool) error {
+	if asJSON {
+		return json.NewEncoder(out).Encode(suggestion)
+	}
+	fields := suggestion.Fields
+	_, err := fmt.Fprintf(out, "Permission suggestions for confirmation\n\nAgent: %s\nAction: %s\nMaximum attempts: %s\nDuration (minutes): %s\n\nConfirm every value and enter any missing values when setting up the profile.\n",
+		formatSuggestion(fields.Agent), formatSuggestion(fields.Action), formatSuggestion(fields.Attempts), formatSuggestion(fields.Minutes))
+	return err
+}
+
+func formatSuggestion[T string | int](value *T) string {
+	if value == nil {
+		return "needs input"
+	}
+	return fmt.Sprint(*value)
 }
 
 func readAgentDraft(ctx context.Context, input io.Reader) (string, error) {

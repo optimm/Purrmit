@@ -132,7 +132,7 @@ func review(ctx context.Context, client *http.Client, text string) (Result, erro
 		return Result{}, ErrBusy
 	}
 
-	content, err := requestPermissionDraft(ctx, client, text)
+	content, err := requestPermissionDraft(ctx, client, text, permissionDraftPrompt, 64)
 	if err != nil {
 		return Result{}, err
 	}
@@ -209,7 +209,7 @@ func draftNumber(text string) int {
 	return 0
 }
 
-func requestPermissionDraft(ctx context.Context, client *http.Client, text string) (string, error) {
+func requestPermissionDraft(ctx context.Context, client *http.Client, text, prompt string, maxTokens int) (string, error) {
 	type message struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
@@ -222,8 +222,8 @@ func requestPermissionDraft(ctx context.Context, client *http.Client, text strin
 		Stream      bool            `json:"stream"`
 		Template    map[string]bool `json:"chat_template_kwargs"`
 	}{
-		Messages: []message{{Role: "system", Content: permissionDraftPrompt}, {Role: "user", Content: text}},
-		Seed:     42, MaxTokens: 64, Template: map[string]bool{"enable_thinking": false},
+		Messages: []message{{Role: "system", Content: prompt}, {Role: "user", Content: text}},
+		Seed:     42, MaxTokens: maxTokens, Template: map[string]bool{"enable_thinking": false},
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

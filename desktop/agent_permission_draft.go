@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"agent-security/internal/agentprofile"
 	"agent-security/internal/permissiondraft"
 )
 
@@ -27,6 +28,43 @@ var (
 // ReviewAgentPermissions returns a verified draft or questions for the user.
 func (a *App) ReviewAgentPermissions(text string) (permissiondraft.Result, error) {
 	return permissiondraft.Review(a.ctx, text)
+}
+
+// InterpretAgentPermissions sends a conversational request for suggestions only.
+func (a *App) InterpretAgentPermissions(text string) (permissiondraft.Suggestion, error) {
+	return permissiondraft.Interpret(a.ctx, text)
+}
+
+// ValidatePermissionSuggestion checks a complete user-confirmed setup draft.
+func (a *App) ValidatePermissionSuggestion(draft permissiondraft.Draft) (permissiondraft.Draft, error) {
+	profile := agentprofile.Profile{
+		Name:       "draft",
+		Credential: "draft",
+		Agent:      draft.Agent,
+		Cap:        draft.Cap,
+		Minutes:    draft.Minutes,
+	}
+	// These scopes correspond to the built-in setup choices. The user's
+	// credential and profile name are selected later in the regular wizard.
+	switch draft.Integration {
+	case "openai":
+		profile.Action = agentprofile.ActionModelsList
+	case "github":
+		profile.Action, profile.Method = agentprofile.ActionAPIRead, http.MethodGet
+		profile.Endpoint, profile.Field = "https://api.github.com/user", "login"
+	case "gitlab":
+		profile.Action, profile.Method = agentprofile.ActionAPIRead, http.MethodGet
+		profile.Endpoint, profile.Field = "https://gitlab.com/api/v4/user", "username"
+	case "cloudflare":
+		profile.Action, profile.Method = agentprofile.ActionAPIRead, http.MethodGet
+		profile.Endpoint, profile.Field = "https://api.cloudflare.com/client/v4/user/tokens/verify", "success"
+	default:
+		return permissiondraft.Draft{}, agentprofile.ErrInvalid
+	}
+	if err := agentprofile.Validate(profile); err != nil {
+		return permissiondraft.Draft{}, err
+	}
+	return draft, nil
 }
 
 // DraftAgentPermissions proposes form values from a user instruction using the local model.

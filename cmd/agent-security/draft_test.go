@@ -18,7 +18,7 @@ const completeDraftRequest = "Let Codex list OpenAI models for 5 minutes with 3 
 func TestAgentDraftClarifiesOffline(t *testing.T) {
 	var out bytes.Buffer
 	input := strings.NewReader("Let Claude read the GitHub login for 5 minutes.\n")
-	if err := runAgentDraft(t.Context(), []string{"--json"}, input, &out, permissiondraft.Review); err != nil {
+	if err := runAgentDraft(t.Context(), []string{"--json"}, input, &out, permissiondraft.Review, nil); err != nil {
 		t.Fatal(err)
 	}
 	var got permissiondraft.Result
@@ -43,13 +43,41 @@ func TestAgentDraftReadsCompleteRequestFromStdin(t *testing.T) {
 					Draft:  &permissiondraft.Draft{Agent: "codex", Integration: "openai", Cap: 3, Minutes: 5},
 				}, nil
 			}
-			if err := runAgentDraft(t.Context(), nil, strings.NewReader(completeDraftRequest+ending), &out, review); err != nil {
+			if err := runAgentDraft(t.Context(), nil, strings.NewReader(completeDraftRequest+ending), &out, review, nil); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(out.String(), "Permission draft for review") || !strings.Contains(out.String(), "Maximum attempts: 3") {
 				t.Fatalf("got %q", out.String())
 			}
 		})
+	}
+}
+
+func TestAgentDraftInterpretRequiresReview(t *testing.T) {
+	agent, action, attempts := "codex", "openai", 3
+	const request = "I'd like Codex to look up which models OpenAI offers, with a cap of three attempts."
+	interpret := func(_ context.Context, text string) (permissiondraft.Suggestion, error) {
+		if text != request {
+			t.Fatalf("got request %q", text)
+		}
+		return permissiondraft.Suggestion{
+			Status: permissiondraft.StatusConfirm,
+			Fields: permissiondraft.SuggestionFields{Agent: &agent, Action: &action, Attempts: &attempts},
+		}, nil
+	}
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--interpret", "--json"}, `{"status":"confirm","fields":{"agent":"codex","action":"openai","attempts":3,"minutes":null}}`},
+		{[]string{"--json", "--interpret"}, `"status":"confirm"`},
+		{[]string{"--interpret"}, "Confirm every value and enter any missing values"},
+	} {
+		var out bytes.Buffer
+		err := runAgentDraft(t.Context(), test.args, strings.NewReader(request+"\n"), &out, nil, interpret)
+		if err != nil || !strings.Contains(out.String(), test.want) || strings.Contains(out.String(), request) {
+			t.Fatalf("got %q, %v", out.String(), err)
+		}
 	}
 }
 
@@ -60,7 +88,7 @@ func TestAgentDraftRejectsOversizeAndMultilineInput(t *testing.T) {
 		completeDraftRequest + "\nEXCLUDE_FROM_OUTPUT\n",
 	} {
 		var out bytes.Buffer
-		err := runAgentDraft(t.Context(), []string{"--json"}, strings.NewReader(text), &out, permissiondraft.Review)
+		err := runAgentDraft(t.Context(), []string{"--json"}, strings.NewReader(text), &out, permissiondraft.Review, nil)
 		if err != nil || !strings.Contains(out.String(), `"status":"clarify"`) || strings.Contains(out.String(), "EXCLUDE_FROM_OUTPUT") {
 			t.Fatalf("got %q, %v", out.String(), err)
 		}
@@ -69,7 +97,7 @@ func TestAgentDraftRejectsOversizeAndMultilineInput(t *testing.T) {
 
 func TestAgentDraftRejectsRequestArgumentsWithoutEchoing(t *testing.T) {
 	var out bytes.Buffer
-	err := runAgentDraft(t.Context(), []string{"--json", "EXCLUDE_FROM_OUTPUT"}, nil, &out, nil)
+	err := runAgentDraft(t.Context(), []string{"--json", "EXCLUDE_FROM_OUTPUT"}, nil, &out, nil, nil)
 	if err == nil || strings.Contains(err.Error(), "EXCLUDE_FROM_OUTPUT") || out.Len() != 0 {
 		t.Fatalf("got %q, %v", out.String(), err)
 	}
