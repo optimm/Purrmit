@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"agent-security/internal/agentprofile"
 	"agent-security/internal/vault"
@@ -13,6 +14,7 @@ import (
 var (
 	errAgentProfileDialog   = errors.New("Could not open the native profile removal dialog")
 	errAgentProfileCanceled = errors.New("Profile removal canceled")
+	errAgentProfilePolicy   = errors.New("The current credential usage policy does not allow this profile. Refresh the policy and adjust the profile")
 	errTouchIDUnavailable   = errors.New("Touch ID is unavailable. On a supported Mac, enroll a fingerprint in System Settings and try again")
 	errAgentExecutable      = errors.New("Could not locate the Purrmit executable")
 )
@@ -57,6 +59,17 @@ func (a *App) CreateAgentProfile(profile agentprofile.Profile) error {
 	}
 	if !slices.Contains(names, profile.Credential) {
 		return errCredentialNotFound
+	}
+	if a.credentialPolicies == nil || a.credentialPolicies.load == nil {
+		return errCredentialPolicyUnavailable
+	}
+	policy, err := a.loadCredentialPolicy(profile.Credential)
+	if err != nil {
+		return err
+	}
+	if policy != nil && !policy.Allows(profile.Credential, profile.Agent, profile.Action,
+		profile.Cap, time.Duration(profile.Minutes)*time.Minute, profile.RequireTouchID) {
+		return errAgentProfilePolicy
 	}
 	return agentprofile.Create(profile)
 }

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"agent-security/internal/agentprofile"
+	"agent-security/internal/credentialpolicy"
 )
 
 func TestDesktopAgentExecutable(t *testing.T) {
@@ -44,8 +45,16 @@ func TestDesktopAgentProfiles(t *testing.T) {
 	app.credentials = &credentialActions{store: fakeCredentialStore{list: func() ([]string, error) {
 		return names, nil
 	}}}
+	policyReads := 0
+	app.credentialPolicies = &credentialPolicyActions{load: func(string) (*credentialpolicy.Policy, error) {
+		policyReads++
+		return nil, nil
+	}}
 	if err := app.CreateAgentProfile(p); err != errCredentialNotFound {
 		t.Fatalf("missing credential create = %v", err)
+	}
+	if policyReads != 0 {
+		t.Fatal("creating a profile for a missing credential read its policy")
 	}
 	names = []string{p.Credential}
 	if err := app.CreateAgentProfile(p); err != nil {
@@ -102,6 +111,10 @@ func TestDesktopAgentProfileTouchIDRequirement(t *testing.T) {
 	app.credentials = &credentialActions{store: fakeCredentialStore{list: func() ([]string, error) {
 		return []string{"api_key"}, nil
 	}}}
+	app.credentialPolicies = &credentialPolicyActions{load: func(name string) (*credentialpolicy.Policy, error) {
+		return &credentialpolicy.Policy{Credential: name, Agent: credentialpolicy.AgentClaude,
+			Action: credentialpolicy.ActionModelsList, Cap: 2, Minutes: 5, RequireTouchID: true}, nil
+	}}
 	profile := agentprofile.Profile{
 		Name: "protected", Agent: agentprofile.AgentClaude, Credential: "api_key",
 		Action: agentprofile.ActionModelsList, Cap: 2, Minutes: 5, RequireTouchID: true,
@@ -127,6 +140,114 @@ func TestDesktopAgentProfileTouchIDRequirement(t *testing.T) {
 	profiles, err := app.ListAgentProfiles()
 	if err != nil || len(profiles) != 1 || !profiles[0].RequireTouchID {
 		t.Fatalf("list did not retain the Touch ID requirement: %v, %v", profiles, err)
+	}
+}
+
+func TestDesktopAgentProfileRejectsDisallowedCredentialPolicy(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	app := newApp("unused", true)
+	t.Cleanup(app.close)
+	profile := agentprofile.Profile{Name: "workspace", Credential: "api_key", Agent: agentprofile.AgentCodex,
+		Action: agentprofile.ActionModelsList, Cap: 2, Minutes: 5}
+	app.credentials = &credentialActions{store: fakeCredentialStore{list: func() ([]string, error) {
+		return []string{profile.Credential}, nil
+	}}}
+	assertDenied := func(t *testing.T, want error) {
+		t.Helper()
+		if err := app.CreateAgentProfile(profile); err != want {
+			t.Fatalf("create returned %v, want %v", err, want)
+		}
+		if _, err := agentprofile.Load(profile.Name); err != agentprofile.ErrNotFound {
+			t.Fatalf("denied creation changed local profiles: %v", err)
+		}
+	}
+	t.Run("missing policy bridge", func(t *testing.T) {
+		assertDenied(t, errCredentialPolicyUnavailable)
+	})
+	t.Run("missing policy loader", func(t *testing.T) {
+		app.credentialPolicies = &credentialPolicyActions{}
+		assertDenied(t, errCredentialPolicyUnavailable)
+	})
+	for _, tc := range []struct {
+		name   string
+		change func(*credentialpolicy.Policy)
+		want   error
+	}{
+		{name: "policy storage error", want: errCredentialPolicyLoad},
+		{name: "returned wrong credential", change: func(p *credentialpolicy.Policy) { p.Credential = "other_key" }, want: errCredentialPolicyLoad},
+		{name: "invalid stored policy", change: func(p *credentialpolicy.Policy) { p.Cap = -1 }, want: errCredentialPolicyLoad},
+		{name: "blocked launcher", change: func(p *credentialpolicy.Policy) { p.Agent = credentialpolicy.AgentBlocked }, want: errAgentProfilePolicy},
+		{name: "different launcher", change: func(p *credentialpolicy.Policy) { p.Agent = credentialpolicy.AgentClaude }, want: errAgentProfilePolicy},
+		{name: "different action", change: func(p *credentialpolicy.Policy) { p.Action = credentialpolicy.ActionAPIRead }, want: errAgentProfilePolicy},
+		{name: "lower attempt cap", change: func(p *credentialpolicy.Policy) { p.Cap-- }, want: errAgentProfilePolicy},
+		{name: "shorter lifetime", change: func(p *credentialpolicy.Policy) { p.Minutes-- }, want: errAgentProfilePolicy},
+		{name: "requires Touch ID", change: func(p *credentialpolicy.Policy) { p.RequireTouchID = true }, want: errAgentProfilePolicy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app.credentialPolicies = &credentialPolicyActions{load: func(name string) (*credentialpolicy.Policy, error) {
+				if name != profile.Credential {
+					t.Fatalf("loaded policy for %q, want %q", name, profile.Credential)
+				}
+				if app.vaultMu.TryLock() {
+					app.vaultMu.Unlock()
+					t.Fatal("profile creation read policy outside the Vault lock")
+				}
+				if tc.change == nil {
+					return nil, errors.New("private storage error")
+				}
+				policy := credentialpolicy.Policy{Credential: name, Agent: credentialpolicy.AgentEither,
+					Action: profile.Action, Cap: profile.Cap, Minutes: profile.Minutes}
+				tc.change(&policy)
+				return &policy, nil
+			}}
+			assertDenied(t, tc.want)
+		})
+	}
+}
+
+func TestDesktopAgentProfileRechecksChangedCredentialPolicy(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	app := newApp("unused", true)
+	t.Cleanup(app.close)
+	profile := agentprofile.Profile{Name: "workspace", Credential: "api_key", Agent: agentprofile.AgentCodex,
+		Action: agentprofile.ActionModelsList, Cap: 2, Minutes: 5}
+	app.credentials = &credentialActions{store: fakeCredentialStore{list: func() ([]string, error) {
+		return []string{profile.Credential}, nil
+	}}}
+	current := credentialpolicy.Policy{Credential: profile.Credential, Agent: credentialpolicy.AgentEither,
+		Action: profile.Action, Cap: profile.Cap, Minutes: profile.Minutes}
+	app.credentialPolicies = &credentialPolicyActions{
+		load: func(string) (*credentialpolicy.Policy, error) {
+			copy := current
+			return &copy, nil
+		},
+		save: func(policy credentialpolicy.Policy) error {
+			current = policy
+			return nil
+		},
+	}
+	app.vault = &vaultActions{confirm: func(string, string, string) (bool, error) { return true, nil }}
+	preview, err := app.GetCredentialPolicy(profile.Credential)
+	if err != nil || preview == nil || preview.Cap != profile.Cap {
+		t.Fatalf("preview policy = %v, %v", preview, err)
+	}
+	tightened := *preview
+	tightened.Cap--
+	if err := app.SaveCredentialPolicy(tightened); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.CreateAgentProfile(profile); err != errAgentProfilePolicy {
+		t.Fatalf("creation with stale policy = %v", err)
+	}
+	if _, err := agentprofile.Load(profile.Name); err != agentprofile.ErrNotFound {
+		t.Fatalf("denied creation changed local profiles: %v", err)
+	}
+	profile.Cap = tightened.Cap
+	if err := app.CreateAgentProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := agentprofile.Load(profile.Name); err != nil || got.Cap != profile.Cap {
+		t.Fatalf("stored corrected profile = %v, %v", got, err)
 	}
 }
 

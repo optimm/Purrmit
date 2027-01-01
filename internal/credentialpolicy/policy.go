@@ -3,6 +3,7 @@ package credentialpolicy
 
 import (
 	"errors"
+	"time"
 
 	"agent-security/internal/agentprofile"
 	"agent-security/internal/vault"
@@ -52,6 +53,27 @@ func Validate(p Policy) error {
 	default:
 		return ErrInvalid
 	}
+}
+
+// Allows checks whether a validated policy permits a validated managed scope.
+func (p Policy) Allows(credential, agent, action string, cap int, duration time.Duration, requireTouchID bool) bool {
+	if p.Credential != credential {
+		return false
+	}
+	switch p.Agent {
+	case AgentCodex, AgentClaude:
+		if p.Agent != agent {
+			return false
+		}
+	case AgentEither:
+		if agent != AgentCodex && agent != AgentClaude {
+			return false
+		}
+	default:
+		return false
+	}
+	return p.Action == action && cap <= p.Cap && duration <= time.Duration(p.Minutes)*time.Minute &&
+		(!p.RequireTouchID || requireTouchID)
 }
 
 // Load returns the policy for name, or nil if no policy has been set.

@@ -349,24 +349,11 @@ func (s *agentSession) accessCurrent(checkProfile bool) bool {
 }
 
 func (grant agentGrant) matchesPolicy(policy *credentialpolicy.Policy) bool {
-	if grant.profile == nil || policy.Credential != grant.name {
+	if grant.profile == nil {
 		return false
 	}
 	profile := grant.profile.snapshot
-	switch policy.Agent {
-	case agentprofile.AgentCodex, agentprofile.AgentClaude:
-		if policy.Agent != profile.Agent {
-			return false
-		}
-	case credentialpolicy.AgentEither:
-		if profile.Agent != agentprofile.AgentCodex && profile.Agent != agentprofile.AgentClaude {
-			return false
-		}
-	default:
-		return false
-	}
-	return policy.Action == profile.Action && grant.cap <= policy.Cap && grant.duration <= time.Duration(policy.Minutes)*time.Minute &&
-		(!policy.RequireTouchID || profile.RequireTouchID)
+	return policy.Allows(grant.name, profile.Agent, profile.Action, grant.cap, grant.duration, profile.RequireTouchID)
 }
 
 func (s *agentSession) cancellationReason() string {
