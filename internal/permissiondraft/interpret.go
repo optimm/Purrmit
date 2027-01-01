@@ -63,8 +63,8 @@ var (
 	interpretSentence          = regexp.MustCompile(`[.!?](?: |$)`)
 	interpretAlternative       = regexp.MustCompile(`^(?:or|alternatively|instead|(?:actually,? )?make that)\b`)
 	interpretBareAlternative   = regexp.MustCompile(`^(?:or|alternatively|instead|(?:actually,? )?make that),? (?:a )?` + diagnosticNumber + `$`)
-	interpretDurationLead      = regexp.MustCompile(`(?:^|, (?:and |but )?)(?:please )?(?:give it |(?:make it expire|close (?:access|the window)) (?:after |in )?|(?:the )?(?:access|permission|duration|lifetime|expiry|expiration|time limit|(?:access |time )?window)(?: (?:should|will|can))? (?:is|be|lasts?|expires? (?:in|after)|of) )(?:a )?(?:at most |up to |exactly )?$`)
-	interpretDurationLink      = regexp.MustCompile(`\b(?:for|over|within) (?:a )?(?:at most |up to |exactly |at least |more than |about |around |approximately |roughly )?$`)
+	interpretDurationLead      = regexp.MustCompile(`(?:^|, (?:and |but )?)(?:please )?(?:give it |(?:make it expire|close (?:access|the window)) (?:after |in )?|(?:the )?(?:access|permission|duration|lifetime|expiry|expiration|time limit|(?:access |time )?window)(?: (?:should|will|can))? (?:is|be|lasts?|expires? (?:in|after)|of) )(?:a )?(?:at most |up to |exactly |only )?$`)
+	interpretDurationLink      = regexp.MustCompile(`\b(?:for|over|within) (?:a )?(?:at most |up to |exactly |only |at least |more than |about |around |approximately |roughly )?$`)
 	interpretDurationTail      = regexp.MustCompile(`^ (?:after|ago|apart|before|early|later|longer|left|remaining)\b`)
 	interpretDurationFromStart = regexp.MustCompile(`^ after (?:it|access|the window) starts?\b`)
 	interpretExistingTime      = regexp.MustCompile(`\b(?:is|are|was|were|be|stay|stays) (?:(?:still|currently) )?(?:valid|available|ready|open) $|\b(?:expires?|lasts?|starts?|launch(?:es)?|finish(?:es)?|takes?|took|waits?|waited) $`)
@@ -267,6 +267,9 @@ func interpretationAttempts(text string) int {
 			continue
 		}
 		prefix, suffix := clause[:match[2*quantity.SubexpIndex("number")]], clause[match[1]:]
+		if prefix == "" && suffix == "" {
+			return 0
+		}
 		if interpretPast.MatchString(prefix) || interpretAttemptTail.MatchString(suffix) {
 			continue
 		}
@@ -324,6 +327,9 @@ func interpretationDuration(text string) int {
 			continue
 		}
 		prefix, suffix := clause[:match[number]], clause[match[1]:]
+		if prefix == "" && suffix == "" {
+			return 0
+		}
 		if interpretPast.MatchString(prefix) {
 			continue
 		}
