@@ -7,14 +7,110 @@ import unittest
 from unittest.mock import patch
 
 from evaluate import Case, extract
-from hybrid import assess, main, replay_cache
+from hybrid import assess, assess_advisory, main, replay_cache
 
 
 PROMPT = "Allow Codex CLI to list only the OpenAI model IDs using credential alias models-key. At most two attempts for five minutes."
 FACTS = dict(agent="codex", alias="models-key", action=extract.MODELS, attempts=2, minutes=5)
+ENROLLMENT = [{field: FACTS[field] for field in ("agent", "alias", "action")}]
 
 
 class HybridTests(unittest.TestCase):
+    def test_advisory_preserves_bounded_paraphrase_candidates_for_confirmation(self):
+        prompt = PROMPT.replace("list only the OpenAI model IDs", "list the IDs of models offered by OpenAI")
+        raw = json.dumps(FACTS)
+        self.assertIsNone(assess(prompt, raw)["verified_facts"]["action"])
+
+        result = assess_advisory(prompt, raw, enrollment=ENROLLMENT)
+        self.assertEqual(result["status"], "needs_confirmation")
+        self.assertIsNone(result["selected_facts"])
+        self.assertEqual(result["fields"]["action"]["status"], "needs_confirmation")
+        self.assertEqual(result["fields"]["action"]["value"], extract.MODELS)
+        self.assertTrue(result["fields"]["action"]["question"])
+        for field in FACTS.keys() - {"action"}:
+            self.assertEqual(result["fields"][field]["status"], "evidence_supported")
+            self.assertEqual(result["fields"][field]["value"], FACTS[field])
+        self.assertEqual(assess_advisory(PROMPT, raw, enrollment=ENROLLMENT)["status"], "needs_confirmation")
+
+    def test_advisory_distinguishes_missing_invalid_and_out_of_policy_fields(self):
+        raw = json.dumps(dict(agent="other-agent", action=extract.MODELS, attempts=True, minutes=16))
+        fields = assess_advisory(PROMPT, raw, enrollment=ENROLLMENT)["fields"]
+        self.assertEqual(fields["alias"]["status"], "missing")
+        self.assertEqual(fields["action"]["status"], "evidence_supported")
+        for field in ("agent", "attempts", "minutes"):
+            self.assertEqual(fields[field]["status"], "invalid_or_out_of_policy")
+            self.assertIsNone(fields[field]["value"])
+
+    def test_advisory_withholds_uncorroborated_identity_and_unsafe_text(self):
+        prompt = PROMPT.replace("Codex CLI", "the selected runner").replace("models-key", "configured later")
+        fields = assess_advisory(prompt, json.dumps(FACTS), enrollment=ENROLLMENT)["fields"]
+        for field in ("agent", "alias"):
+            self.assertEqual(fields[field]["status"], "needs_confirmation")
+            self.assertIsNone(fields[field]["value"])
+        fields = assess_advisory(PROMPT, json.dumps(FACTS))["fields"]
+        self.assertEqual(fields["alias"]["reason"], "enrollment_required")
+        self.assertIsNone(fields["alias"]["value"])
+        unsafe = "<img src=x onerror=alert(1)>"
+        raw = json.dumps(dict(FACTS, agent=unsafe, alias=unsafe, action=unsafe))
+        result = assess_advisory(PROMPT, raw, enrollment=ENROLLMENT)
+        self.assertNotIn(unsafe, json.dumps(result))
+        self.assertTrue(all(result["fields"][field]["value"] is None for field in ("agent", "alias", "action")))
+
+    def test_advisory_rejects_unusable_model_object(self):
+        for raw in (None, "[]", '{"agent":null,"agent":"claude"}', '{"selected_facts":{}}'):
+            with self.subTest(raw=raw):
+                result = assess_advisory(PROMPT, raw, enrollment=ENROLLMENT)
+                self.assertEqual(result["status"], "retry_extraction")
+                self.assertIsNone(result["selected_facts"])
+
+    def test_advisory_requires_complete_explicit_and_enrolled_corrections(self):
+        raw = json.dumps(dict(FACTS, agent=None, minutes=7))
+        confirmed = dict(FACTS, attempts=1, minutes=15)
+        result = assess_advisory(PROMPT, raw, enrollment=ENROLLMENT, choices=confirmed)
+        self.assertEqual(result["status"], "human_review")
+        self.assertEqual(result["selected_facts"], confirmed)
+        for enrollment, choices, issues in (
+            (None, confirmed, ["enrollment_required"]),
+            (ENROLLMENT, {"minutes": 2}, ["agent", "alias", "action", "attempts"]),
+            (ENROLLMENT, dict(confirmed, agent="claude"), ["scope_not_enrolled"]),
+            (ENROLLMENT, dict(confirmed, alias="other-key"), ["scope_not_enrolled"]),
+            (ENROLLMENT, dict(confirmed, action=extract.HEALTH), ["scope_not_enrolled"]),
+            (ENROLLMENT, dict(confirmed, attempts=0, minutes=16), ["attempts", "minutes"]),
+            (ENROLLMENT, dict(confirmed, attempts=True, minutes=5.0), ["attempts", "minutes"]),
+        ):
+            with self.subTest(choices=choices):
+                result = assess_advisory(PROMPT, raw, enrollment=enrollment, choices=choices)
+                self.assertEqual(result["status"], "needs_confirmation")
+                self.assertIsNone(result["selected_facts"])
+                self.assertEqual(result["choice_issues"], issues)
+
+    def test_advisory_enforcement_uses_the_joint_scope(self):
+        enrollment = [*ENROLLMENT, dict(agent="claude", alias="health-key", action=extract.HEALTH)]
+        mixed = dict(FACTS, agent="claude", alias="health-key")
+        result = assess_advisory(PROMPT, json.dumps(mixed), enrollment=enrollment, choices=mixed)
+        self.assertEqual(result["choice_issues"], ["scope_not_enrolled"])
+        for field in ("agent", "alias", "action"):
+            self.assertEqual(result["fields"][field]["status"], "invalid_or_out_of_policy")
+        self.assertEqual(result["fields"]["minutes"]["status"], "evidence_supported")
+
+    def test_advisory_cli_reads_explicit_choices_separately_from_raw_prediction(self):
+        with TemporaryDirectory() as tmp:
+            candidate, enrollment, choices = (Path(tmp) / filename for filename in (
+                "candidate.json", "enrollment.json", "choices.json",
+            ))
+            candidate.write_text(json.dumps(dict(FACTS, attempts=None)), encoding="utf-8")
+            enrollment.write_text(json.dumps(ENROLLMENT), encoding="utf-8")
+            choices.write_text(json.dumps(FACTS), encoding="utf-8")
+            stdout = StringIO()
+            with patch("sys.stdin", StringIO(PROMPT)), patch("hybrid.complete") as completion, redirect_stdout(stdout):
+                main(["check", "--advisory", "--raw-output", str(candidate), "--enrollment", str(enrollment),
+                      "--choices", str(choices)])
+        result = json.loads(stdout.getvalue())
+        self.assertEqual(result["status"], "human_review")
+        self.assertEqual(result["fields"]["attempts"]["status"], "missing")
+        self.assertEqual(result["selected_facts"], FACTS)
+        completion.assert_not_called()
+
     def test_ambiguous_or_wrong_candidate_clears_only_unverified_fields(self):
         prompt = PROMPT.replace("Codex CLI", "Codex CLI or Claude Code")
         prediction = dict(FACTS, minutes=6)

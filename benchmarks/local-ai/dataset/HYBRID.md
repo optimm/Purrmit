@@ -24,6 +24,36 @@ With the desired extraction model already served by llama.cpp, pass an explicit 
 printf '%s' "$request" | python3 -B benchmarks/local-ai/dataset/hybrid.py check --port 8000
 ```
 
+## Preview candidates for explicit confirmation
+
+Add `--advisory` to see each field with a status, a value when one can be displayed, and a question for unresolved fields.
+
+| Field status | Meaning |
+| --- | --- |
+| `evidence_supported` | The strict verifier found matching evidence in the request and the value meets the advisory bounds. |
+| `needs_confirmation` | The value needs a choice from the requester. A bounded model candidate may be displayed when the verifier is inconclusive. |
+| `missing` | The extraction did not supply a value for this field. |
+| `invalid_or_out_of_policy` | The candidate fails the allowed form, review limits, or configured enrollment. The question asks for a replacement. |
+
+Runner candidates require the matching named runner in the request. Alias candidates require both a caller-supplied enrollment and a matching token in the request. Action names come from the three benchmark action codes, and any displayed budgets are whole integers within the review limits. A provisional value can be wrong even when it meets these bounds. The requester should confirm or correct all five fields.
+
+Use a trusted enrollment file listing the allowed runner, alias and action combinations. For example, this request may yield a provisional action because of the phrasing.
+
+```sh
+request='Allow Codex CLI to list the IDs of models offered by OpenAI using credential alias models-key. At most two attempts for five minutes.'
+printf '%s\n' '[{"agent":"codex","alias":"models-key","action":"list_model_ids"}]' > enrollment.json
+printf '%s' "$request" | python3 -B benchmarks/local-ai/dataset/hybrid.py check \
+  --advisory --raw-output candidate.json --enrollment enrollment.json
+```
+
+After the requester confirms or edits the five values, supply the choices as a separate JSON object. The check validates the complete actor, alias and action combination against the caller's enrollment, and the two budgets against the review limits. `human_review` means the explicit `selected_facts` can go to a human reviewer. The benchmark only produces review data. The broker still handles approval and enforcement.
+
+```sh
+printf '%s\n' '{"agent":"codex","alias":"models-key","action":"list_model_ids","attempts":2,"minutes":5}' > choices.json
+printf '%s' "$request" | python3 -B benchmarks/local-ai/dataset/hybrid.py check \
+  --advisory --raw-output candidate.json --enrollment enrollment.json --choices choices.json
+```
+
 ## Replay saved predictions
 
 Run from the repository root. Cache validation checks the dataset digest and case manifests. The CLI reads the caches in read-only mode and writes a report to stdout.
@@ -36,3 +66,15 @@ python3 -B benchmarks/local-ai/dataset/hybrid.py replay \
 ```
 
 The report compares raw and guarded exact matches and per-field errors overall and by stratum. Both readiness counts require all five fields within the budget limits. A false-ready result meets those conditions while differing from the label. Regressions capture lost exact matches, lost correct review-ready rows and cleared correct values. Clarification counts cover field questions, questions due to review limits and unusable extractions. These figures describe the saved synthetic predictions.
+
+## Independent advisory replay
+
+An offline replay used 60 independent extraction requests, with 263 labeled fields within the review policy and 28 labels eligible for complete review. The synthetic enrollment combined 59 alias-shaped tokens from those requests with every benchmark runner and action. That roster was shared across cases and carried no per-case choices. The replay used the saved responses without supplying any explicit choices.
+
+| Saved model | Strict correct fields | Advisory correct fields shown | Strict correct review-ready rows | Advisory correct complete previews | Wrong provisional values |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2B baseline adapter | 235 / 263 | 258 / 263 | 7 / 28 | 23 / 28 | 15 / 38 |
+| 2B conversational adapter | 235 / 263 | 258 / 263 | 7 / 28 | 23 / 28 | 15 / 38 |
+| 4B reference | 238 / 263 | 263 / 263 | 8 / 28 | 28 / 28 | 9 / 34 |
+
+A wrong provisional value differed from the label or filled a labeled `null`. Each wrong value occurred in a different request and would require removing or correcting that choice. The 2B runs each had 13 filled nulls and two wrong non-null values. The 4B run had nine filled nulls. Without enrollment, the preview withheld aliases and produced no complete previews. The preview produced zero `human_review` outcomes in every replay. These counts measure agreement with labels for saved synthetic responses. Requester accuracy was unmeasured.
