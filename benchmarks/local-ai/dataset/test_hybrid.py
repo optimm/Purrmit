@@ -17,7 +17,7 @@ ENROLLMENT = [{field: FACTS[field] for field in ("agent", "alias", "action")}]
 
 class HybridTests(unittest.TestCase):
     def test_advisory_preserves_bounded_paraphrase_candidates_for_confirmation(self):
-        prompt = PROMPT.replace("list only the OpenAI model IDs", "list the IDs of models offered by OpenAI")
+        prompt = PROMPT.replace("list only the OpenAI model IDs", "compile OpenAI's model catalog identifiers")
         raw = json.dumps(FACTS)
         self.assertIsNone(assess(prompt, raw)["verified_facts"]["action"])
 

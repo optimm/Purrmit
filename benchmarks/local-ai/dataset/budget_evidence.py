@@ -23,10 +23,22 @@ OTHER_TIME = r"seconds?|secs?|milliseconds?|ms|hours?|hrs?|days?|weeks?"
 UNIT = rf"{ATTEMPT}|{MINUTE}|{OTHER_TIME}"
 QUANTITY = re.compile(rf"(?P<number>{NUMBER})(?:[ \t]+|-)(?:total[ \t]+)?(?P<unit>{UNIT})\b")
 CAP = r"cap|budget|limit|maximum|max|count|allowance"
+ATTEMPT_CAP = rf"(?:(?:{ATTEMPT})[ \t]+(?:{CAP})|(?:{CAP}|number)[ \t]+of[ \t]+(?:{ATTEMPT}))"
 ATTEMPT_LABEL = re.compile(
-    rf"\b(?:(?:{ATTEMPT})\s+(?:{CAP})|(?:{CAP}|number)\s+of\s+(?:{ATTEMPT})"
-    rf"|(?:{ATTEMPT})(?=[ \t]*[:=]))[ \t]*(?::|=|\bis\b|\bof\b|\bat\b|\bto\b)[ \t]*"
-    rf"(?P<number>{NUMBER})"
+    rf"\b(?:{ATTEMPT_CAP}[ \t]+|"
+    rf"(?:{ATTEMPT_CAP}|(?:cap|limit)[ \t]+(?:{ATTEMPT}))[ \t]*(?::|=|\bis\b|\bof\b|\bat\b|\bto\b)[ \t]*|"
+    rf"(?:{ATTEMPT})[ \t]*[:=][ \t]*)(?P<number>{NUMBER})"
+)
+TRY_COUNT = re.compile(
+    rf"\btry[ \t]+(?:up[ \t]+to|at[ \t]+most)[ \t]+"
+    rf"(?P<number>{NUMBER})[ \t]+times\b"
+)
+CAP_INTRO = r"\b(?:cap|limit|maximum)[ \t]+(?:of|is|was|at)[ \t]+"
+BARE_CAP = re.compile(rf"{CAP_INTRO}(?P<number>{NUMBER})[ \t]*$")
+CAP_BEFORE_VALUE = re.compile(rf"{CAP_INTRO}$")
+REFERENCED_CAP = re.compile(
+    rf"[ \t,]+(?:and|but|while|whereas)\b[\w \t'-]*\bit\s+(?:is|was|should be)\s+"
+    rf"(?P<number>{NUMBER})[ \t]*$"
 )
 TIME_LABEL = re.compile(
     rf"\b(?:(?:duration|time(?:[ \t]+limit)?|lifetime|expiry|expiration|ttl)[ \t]*"
@@ -85,17 +97,19 @@ UPPER_BOUND = re.compile(r"\b(?:no|not)(?:[ 	]+(?:allow|grant|permit))?[ 	]+more
 TIME_MODIFIER = r"(?:(?:exactly|at most|up to|no more than|not more than|either|a|an)[ \t]+)*"
 TIME_ROLE = re.compile(
     r"\b(?:expiry|expiration|ttl|duration|lifetime|(?:access |time )?window|time limit|deadline)"
-    rf"(?:[ \t]*[:=][ \t]*|[ \t]+(?:is|will be|at|of|to|may be|should be)[ \t]+)"
+    rf"(?:[ \t]*[:=][ \t]*|[ \t]+(?:(?:is|will be|at|of|to|may be|should be)[ \t]+)?)"
     rf"(?:after[ \t]+)?{TIME_MODIFIER}$"
     r"|\b(?:expiry|expiration|ttl|duration|lifetime|window|time limit)[ \t]+`$"
     r"|\b(?:expir(?:e|es)|(?:cut off|close|end|stop) (?:it|access|the window|it out)|stop)"
     rf"[ \t]+(?:after|in|at)[ \t]+{TIME_MODIFIER}$"
-    r"|\b(?:access|permission|grant) (?:should |will |can )?(?:last|lasts|stay open for) "
+    r"|\b(?:access|permission|grant|approval) (?:should |will |can )?(?:last|lasts|stay open for) "
     rf"{TIME_MODIFIER}$"
     rf"|^\s*(?:give it|make it expire|let it have)[ \t]+{TIME_MODIFIER}$"
     rf"|\b(?:grant|give|allow)[ \t]+(?:codex(?: cli)?|claude(?: code)?)[ \t]+{TIME_MODIFIER}$"
+    rf"|\b(?:codex cli|claude code)[ \t]+needs?[ \t]+{TIME_MODIFIER}$"
+    rf"|\b(?:cap|limit)[ \t]+[^;.!?]+[ \t]+and[ \t]+time[ \t]+(?:at|to)[ \t]+{TIME_MODIFIER}$"
     rf"|^\s*valid for[ \t]+{TIME_MODIFIER}$"
-    rf"|\b(?:set a|use a|give it|let it run for|let the window run for|it's good for|"
+    rf"|\b(?:set|set a|use a|give it|let it run for|let the window run for|it's good for|"
     rf"it should only be open for)[ \t]+{TIME_MODIFIER}$"
 )
 TIME_ATTACHMENT = re.compile(rf"\b(?:for|in|within|over|during)[ \t]+{TIME_MODIFIER}$")
@@ -106,7 +120,8 @@ TIME_REQUEST = re.compile(
     r"|\b(?:let it|give it)\b"
 )
 TIME_NOUN = re.compile(
-    r"^ (?:time )?(?:window|limit|lifetime|duration|grant|access proposal)\b"
+    r"^ (?:time )?(?:window|limit|lifetime|duration|grant|access proposal|expiry|expiration)\b"
+    r"|^ of access\b"
     r"|^ clock for (?:codex(?: cli)?|claude(?: code)?) to\b"
 )
 ATTACHED_TO_ATTEMPTS = re.compile(
@@ -144,6 +159,7 @@ def _permission_time(
         return True
     if TIME_NOUN.match(after) and (
         TIME_REQUEST.search(before) or TIME_ARTICLE.fullmatch(before) or after.startswith(" clock for ")
+        or re.search(r"\b(?:open|with)[ \t]+(?:a|an)?[ \t]*$", before)
     ):
         return True
     if TIME_ATTACHMENT.search(before) and (
@@ -224,6 +240,9 @@ def _candidates(clause: str) -> list[Candidate]:
         )
         for match in QUANTITY.finditer(clause)
     }
+    for match in TRY_COUNT.finditer(clause):
+        start = match.start("number")
+        candidates[start] = (start, match.end(), "attempts", _integer(match["number"]))
     for field, label in (("attempts", ATTEMPT_LABEL), ("minutes", TIME_LABEL)):
         for match in label.finditer(clause):
             start = match.start("number")
@@ -237,8 +256,13 @@ def _candidates(clause: str) -> list[Candidate]:
 
 def _evidence(prompt: str) -> dict[str, set[int | None]]:
     evidence = {"attempts": set(), "minutes": set()}
+    previous_attempt_cap = False
     for clause in BOUNDARY.split(prompt.lower().replace("’", "'").replace("−", "-")):
         candidates = _candidates(clause)
+        if previous_attempt_cap and not candidates and (bare_cap := BARE_CAP.search(clause)):
+            if not UNRELATED_TIME_ROLE.search(clause[:bare_cap.start()]):
+                evidence["attempts"].add(_integer(bare_cap["number"]))
+        previous_attempt_cap = False
         for index, (start, end, field, value) in enumerate(candidates):
             if field not in evidence:
                 continue
@@ -280,6 +304,11 @@ def _evidence(prompt: str) -> dict[str, set[int | None]]:
                 if field == "minutes" and other_field == "other_time" and COMPOUND.fullmatch(separator):
                     value = None
             evidence[field].add(value)
+            # A following cap may omit its unit when it refers back to this one.
+            if field == "attempts" and CAP_BEFORE_VALUE.search(before):
+                previous_attempt_cap = not after.strip()
+                if reference := REFERENCED_CAP.fullmatch(after):
+                    evidence[field].add(_integer(reference["number"]))
     return evidence
 
 

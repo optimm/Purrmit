@@ -125,6 +125,26 @@ class BudgetEvidenceTest(unittest.TestCase):
             with self.subTest(prompt=prompt):
                 self.assertEqual(verify_budgets(prompt, 3, 5), (3, 5))
 
+    def test_recognizes_explicit_budgets_in_prose_and_compact_forms(self):
+        for prompt in (
+            "Expiry eight minutes from approval; request maximum 4.",
+            "Cap requests at four and time at eight minutes.",
+            "Could this permission last eight minutes? Try at most four times.",
+            "Use a four-request cap with an eight-minute expiration.",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_budgets(prompt, 4, 8), (4, 8))
+
+    def test_withholds_attempt_caps_when_a_second_value_omits_the_unit(self):
+        cases = (
+            "The form has a limit of four calls; the handover has a limit of six. Duration: eight minutes.",
+            "I was told the cap was four calls, but the reviewer says it should be six. Duration: eight minutes.",
+        )
+        for prompt in cases:
+            for attempts in (4, 6):
+                with self.subTest(prompt=prompt, attempts=attempts):
+                    self.assertEqual(verify_budgets(prompt, attempts, 8), (None, 8))
+
 
 if __name__ == "__main__":
     unittest.main()

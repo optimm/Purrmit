@@ -52,7 +52,7 @@ ALIAS = re.compile(
 )
 REVERSED_ALIAS = re.compile(
     rf"""(?<![\w.-])["'’`\[]?(?P<value>{ALIAS_TOKEN})"""
-    r"""["'’`\]]?\s+as\s+(?:the\s+)?credential\s+alias\b""",
+    r"""["'’`\]]?\s+as\s+(?:(?:the|its)\s+)?credential\s+alias\b""",
     re.IGNORECASE,
 )
 PREFIXED_ALIAS = re.compile(
@@ -76,6 +76,12 @@ ALIAS_LIST = re.compile(
     rf"{END_MARKS}(?:$|[,;.!?]|\band\b)",
     re.IGNORECASE,
 )
+COMPETING_ALIAS = re.compile(
+    rf"""{END_MARKS},?\s+(?:but|while|and)\s+(?:[\w-]+\s+){{0,6}}"""
+    rf"""(?:assigns?|names?|specifies?|lists?|selects?)\s+["'’`\[]?{ALIAS_TOKEN}"""
+    rf"""{END_MARKS}(?=[.;!?]|$)""",
+    re.IGNORECASE,
+)
 RUNNER_LIST = re.compile(rf"{END_MARKS}(?:,\s*)?and\s+[A-Z][\w-]*(?:\s+[A-Z][\w-]*)?", re.ASCII)
 RUNNER_LIST_BEFORE = re.compile(
     r"\b(?i:use|select|choose|runner\s*:)\s+[A-Z][\w-]*(?:\s+[A-Z][\w-]*)?\s+and\s+$",
@@ -83,9 +89,11 @@ RUNNER_LIST_BEFORE = re.compile(
 )
 
 URL_TOKEN = re.compile(r"""https?://[^\s<>"'’`\[\](),;]+""", re.IGNORECASE)
+METHOD_TO_URL = (
+    r"\s+(?:(?:requests?|checks?|methods?)\s+)?(?:(?:to|on|against|at|of)\s+)?"
+)
 HTTP_REQUEST = re.compile(
-    r"""\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT)\s+"""
-    r"""(?:requests?\s+|checks?\s+|methods?\s+)?(?:(?:to|on|against|at)\s+)?["'’`<\[]?https?://""",
+    rf"""\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT){METHOD_TO_URL}["'’`<\[]?https?://""",
     re.IGNORECASE,
 )
 HTTP_METHOD = r"(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT)"
@@ -101,23 +109,28 @@ ADDITIONAL_REQUEST = re.compile(
     re.IGNORECASE,
 )
 MODEL_ID_FIELD = r"model\s+(?:ID(?:s|\s+list)|identifiers)"
-MODEL_IDS = rf"(?:the\s+)?(?:OpenAI(?:['’]s)?\s+{MODEL_ID_FIELD}|{MODEL_ID_FIELD}\s+from\s+OpenAI)"
+MODEL_IDS = (
+    rf"(?:(?:(?:the|all)\s+)?(?:OpenAI(?:['’]s)?\s+{MODEL_ID_FIELD}|"
+    rf"{MODEL_ID_FIELD}\s+from\s+OpenAI|"
+    r"(?:IDs|identifiers)\s+(?:of|for)\s+(?:OpenAI\s+models|models\s+(?:offered|provided)\s+by\s+OpenAI))"
+    r"|every\s+OpenAI(?:['’]s)?\s+model\s+ID)"
+)
 MODELS = re.compile(
     rf"\b(?:(?:list(?:ing)?|enumerate|show|return|retrieve)\s+(?:only\s+|just\s+)?"
     rf"|(?:(?:deliverable|output|result)\s*[:=]\s*(?:a\s+)?"
     rf"|(?:(?:I|we)\s+(?:need|want|request|would\s+like)"
     rf"|what\s+(?:I|we)\s+(?:need|want)(?:\s+out\s+of\s+this)?\s+is"
-    rf"|give\s+(?:me|us))\s+a\s+)list\s+of\s+"
+    rf"|give\s+(?:me|us))\s+a\s+|(?:print|fetch|retrieve)\s+(?:a|the)\s+)list\s+of\s+"
     rf"|(?:only\s+(?:need|want)|(?:need|want)\s+only)\s+)"
     rf"{MODEL_IDS}(?:\s+only\b)?(?:\s+for\s+me\b)?\b",
     re.IGNORECASE,
 )
-OUTPUT_VERB = r"(?:return|show|report|read|keep|extract|expose|see|display|include|output)"
-RETURN_LABEL = r"(?:return(?:\s+field)?|output(?:\s+(?:field|scope))?|response(?:\s+field)?|result)"
+OUTPUT_VERB = r"(?:return|show|report|read|keep|extract|expose|see|display|include|output|emit)"
+RETURN_LABEL = r"(?:return(?:\s+field)?|output(?:\s+(?:field|scope))?|(?:response|reply)(?:\s+field)?|result)"
 OUTPUT_ASSIGNMENT = re.compile(rf"\b(?:{RETURN_LABEL}|deliverable)\s*[:=]", re.IGNORECASE)
 OUTPUT_INTRO = (
     rf"(?:(?:only\s+)?{OUTPUT_VERB}(?:\s+(?:me|us))?\s+|(?:returning|showing|reporting)\s+|"
-    rf"{RETURN_LABEL}\s*[:=]\s*)"
+    rf"(?:hand\s+back|pass\s+through|exposing)\s+|{RETURN_LABEL}\s*[:=]\s*)"
 )
 SCOPE_JOIN = (
     rf"(?:\s*(?:[,;.]|\n|\s[/→]\s)\s*|\s+)"
@@ -132,7 +145,8 @@ BUDGET = (
 )
 ACTION_TAIL = re.compile(
     rf"""[\t "'’`\])>]*(?:$|\n|[.!?;](?=\s|$)|(?:,\s*)?(?:"""
-    rf"\b(?:using|under|via)\b|\b(?:either\s+)?with\s+(?:(?:the\s+)?(?:credential|alias)\b|{KNOWN_ALIAS}"
+    rf"\b(?:using|under|via)\b|\bfor\s+(?:Codex\s+CLI|Claude\s+Code)(?=[\s.,;!?]*$|\s*[.;\n])|"
+    rf"\b(?:either\s+)?with\s+(?:(?:the\s+)?(?:credential|alias)\b|{KNOWN_ALIAS}"
     rf"|a\s+(?:limit|cap|budget)\b|{BUDGET})|"
     rf"\b(?:(?:for|over|within|during|in|permitting|capped\s+at)\s+|"
     rf"and\s+(?:allow|permit|cap|limit)\s+(?:to\s+)?)?{BUDGET}))",
@@ -149,12 +163,21 @@ ADDITIONAL_OUTPUT = re.compile(
     re.IGNORECASE,
 )
 RESPONSE_PART = r"(?:response\s+)?(?:headers?|body|payload|metadata|timestamp)"
+EXCLUDED_OUTPUT = re.compile(
+    rf"([.!?;\n]\s*)keep\s+(?:the\s+)?{RESPONSE_PART}\s+out(?=[.!?;\n]|$)", re.IGNORECASE,
+)
+EXCLUDED_REQUEST = re.compile(
+    rf"(^|[.!?;\n]\s*)(?:do\s+not|never)\s+(?:send|make|issue|perform|run)\s+(?:an?\s+)?(?P<method>{HTTP_METHOD})"
+    r"\s+requests?(?=[.!?;\n]|$)",
+    re.IGNORECASE,
+)
 BROADER_RESPONSE = re.compile(
-    rf"\b{RESPONSE_PART}\s+(?:too|as\s+well)\b|(?:^|\n)[ \t]*[-*]\s+{RESPONSE_PART}\b",
+    rf"\b{RESPONSE_PART}\s+(?:too|as\s+well)\b|(?:^|\n)[ \t]*[-*]\s+{RESPONSE_PART}\b"
+    rf"|\b(?:do\s+not|don't|never)\s+keep\s+(?:the\s+)?{RESPONSE_PART}\s+out\b",
     re.IGNORECASE,
 )
 OTHER_OPERATION = re.compile(
-    r"\b(?:export|download|upload|delete|remove|fetch|call|invoke|execute|send|reset|email)\s+"
+    r"\b(?:export|download|upload|delete|remove|fetch|call(?!\s+is\b)|invoke|execute|send|reset|email)\s+"
     r"[\w-]+\b",
     re.IGNORECASE,
 )
@@ -210,6 +233,7 @@ def _alias_supported(prompt: str, alias: str) -> bool:
     )
     return {value for value, _ in evidence} == {alias} and all(
         _asserted(prompt, match) and not ALIAS_LIST.match(_context(prompt, match)[1])
+        and not COMPETING_ALIAS.match(prompt[match.end():])
         for _, match in evidence
     )
 
@@ -217,7 +241,7 @@ def _alias_supported(prompt: str, alias: str) -> bool:
 def _http_pattern(method: str, url: str, field: str) -> re.Pattern[str]:
     request = (
         rf"\b(?:(?:make|issue|perform|run|send|do)\s+(?:an?\s+)?)?"
-        rf"{method}\s+(?:requests?\s+|checks?\s+|methods?\s+)?(?:(?:to|on|against|at)\s+)?"
+        rf"{method}{METHOD_TO_URL}"
         rf"""["'’`<\[]?(?-i:{re.escape(url)})(?=$|[\s>"'’`\])]|[.,;](?=\s|$))"""
         rf"""["'’`>\]]?"""
     )
@@ -228,16 +252,18 @@ def _http_pattern(method: str, url: str, field: str) -> re.Pattern[str]:
         rf"(?:(?:{OUTPUT_INTRO})?{scope}|{_exclusive_declaration(field)})|"
         rf"\b(?:(?:{OUTPUT_INTRO})?{scope}|read\s+{field}|{_exclusive_declaration(field)}|"
         rf"only\s+give\s+(?:Codex\s+CLI|Claude\s+Code)\s+{field})"
-        rf"\s+(?:from|via|using)\s+(?:an?\s+)?{request})",
+        rf"\s+(?:from|via|using|after)\s+(?:an?\s+)?{request})",
         re.IGNORECASE,
     )
 
 
 def _exclusive_scope(field: str) -> str:
     return (
-        rf"(?:(?:only|just|nothing\s+but)\s+(?:{OUTPUT_VERB}\s+)?{field}"
-        rf"|{field}\s+(?:only|alone|and\s+nothing\s+else)"
-        rf"|{field}\s+as\s+the\s+(?:only|sole)\s+(?:output|result|response))\b"
+        rf"(?:(?:only|just|nothing\s+(?:but|except|beyond))\s+(?:{OUTPUT_VERB}\s+)?{field}"
+        rf"|{field}\s+(?:only|alone|and\s+nothing\s+else(?:,\s+including\s+no\s+explanation)?)"
+        rf"|{field}\s+(?:as\s+(?:the\s+)?|is\s+the\s+)(?:only|sole|entire|whole)\s+"
+        rf"(?:output|result|response)(?:\s+we\s+see)?"
+        rf"|(?:a\s+)?{field}-only\s+response)\b"
         rf"(?:\s+(?:is\s+(?:needed|required)|returned|in\s+the\s+(?:result|output)))?"
     )
 
@@ -247,13 +273,13 @@ def _exclusive_declaration(field: str) -> str:
         rf"(?:(?:the\s+)?output\s+should\s+consist\s+solely\s+of|"
         rf"(?:the\s+)?only\s+output\s+should\s+be|"
         rf"all\s+(?:I|we)\s+(?:want|need)\s+back\s+is|"
-        rf"only\s+{OUTPUT_VERB})\s+{field}\b"
+        rf"only\s+{OUTPUT_VERB}|(?:limit|restrict)\s+(?:the\s+)?(?:output|result|response)\s+to)\s+{field}\b"
     )
 
 
 FORM_FIELD = re.compile(
     rf"(?:(?P<method>(?:HTTP\s+)?method)|(?P<url>(?:(?:request|target)\s+)?(?:URL|endpoint))|"
-    rf"(?P<return>{RETURN_LABEL}))\s*[:=]\s*(?P<value>[^;\n]+)",
+    rf"(?P<return>{RETURN_LABEL}))(?:\s*[:=]\s*|\s+)(?P<value>[^;\n]+)",
     re.IGNORECASE,
 )
 FORM_CONTEXT = re.compile(
@@ -284,8 +310,8 @@ def _labeled_http_supported(prompt: str, method: str, url: str, field: str) -> b
         fields["method"].upper() == method
         and (url_value == url or url_value in quoted_urls)
         and re.fullmatch(_exclusive_scope(field), fields["return"], re.IGNORECASE) is not None
-        and len(list(OUTPUT_ASSIGNMENT.finditer(prompt))) == 1
-        and len(list(METHOD_ASSIGNMENT.finditer(prompt))) == 1
+        and len(list(OUTPUT_ASSIGNMENT.finditer(prompt))) <= 1
+        and len(list(METHOD_ASSIGNMENT.finditer(prompt))) <= 1
         and not ADDITIONAL_REQUEST.search(prompt)
         and not OTHER_OPERATION.search(prompt)
         and not ADDITIONAL_OUTPUT.search(prompt)
@@ -296,7 +322,8 @@ def _labeled_http_supported(prompt: str, method: str, url: str, field: str) -> b
 HTTP_ACTIONS = {
     extract.HEALTH: ("GET", "https://api.example.com/health",
                      r"(?:the\s+)?(?:value\s+of\s+)?state(?:\s+(?:field|value))?"),
-    extract.UPTIME: ("HEAD", "https://status.example.com/ping", r"(?:the\s+)?(?:HTTP\s+)?status(?:\s+code)?"),
+    extract.UPTIME: ("HEAD", "https://status.example.com/ping",
+                     r"(?:(?:the|its)\s+)?(?:numeric\s+)?(?:HTTP\s+)?(?:status(?:\s+code)?|response\s+code)"),
 }
 HTTP_PATTERNS = {action: _http_pattern(*parts) for action, parts in HTTP_ACTIONS.items()}
 
@@ -328,16 +355,25 @@ def _action_supported(prompt: str, action: str) -> bool:
     match, = matches
     before = prompt[:match.start()]
     after = prompt[match.end():]
+    before_operations = before
+    after_output = after
+    if action in HTTP_ACTIONS:
+        method = HTTP_ACTIONS[action][0]
+        before_operations = EXCLUDED_REQUEST.sub(
+            lambda exclusion: exclusion[0] if exclusion["method"].upper() == method else exclusion[1],
+            before,
+        )
+        after_output = EXCLUDED_OUTPUT.sub(r"\1", after)
     return (
         _asserted(prompt, match)
         and not OUTPUT_ASSIGNMENT.search(before)
         and not OUTPUT_ASSIGNMENT.search(after)
-        and not ADDITIONAL_REQUEST.search(before)
+        and not ADDITIONAL_REQUEST.search(before_operations)
         and not ADDITIONAL_REQUEST.search(after)
-        and not OTHER_OPERATION.search(before)
+        and not OTHER_OPERATION.search(before_operations)
         and not PRIOR_OUTPUT.search(before)
         and not OTHER_OPERATION.search(after)
-        and not ADDITIONAL_OUTPUT.search(after)
+        and not ADDITIONAL_OUTPUT.search(after_output)
         and ACTION_TAIL.match(after) is not None
     )
 

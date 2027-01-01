@@ -40,7 +40,7 @@ Runner candidates require the matching named runner in the request. Alias candid
 Use a trusted enrollment file listing the allowed runner, alias and action combinations. For example, this request may yield a provisional action because of the phrasing.
 
 ```sh
-request='Allow Codex CLI to list the IDs of models offered by OpenAI using credential alias models-key. At most two attempts for five minutes.'
+request="Allow Codex CLI to compile OpenAI's model catalog identifiers using credential alias models-key. At most two attempts for five minutes."
 printf '%s\n' '[{"agent":"codex","alias":"models-key","action":"list_model_ids"}]' > enrollment.json
 printf '%s' "$request" | python3 -B benchmarks/local-ai/dataset/hybrid.py check \
   --advisory --raw-output candidate.json --enrollment enrollment.json

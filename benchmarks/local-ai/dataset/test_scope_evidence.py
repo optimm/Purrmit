@@ -48,6 +48,17 @@ class ScopeEvidenceTests(unittest.TestCase):
              ("codex", "copper-finch", extract.UPTIME)),
             ("What we want is a list of OpenAI's model identifiers.",
              (None, None, extract.MODELS)),
+            ("Allow Claude Code with Cedar.Run as its credential alias to print a list of OpenAI model IDs.",
+             ("claude", "Cedar.Run", extract.MODELS)),
+            ("Enumerate every OpenAI model ID.", (None, None, extract.MODELS)),
+            ("Method GET; endpoint https://api.example.com/health; reply field state alone.",
+             (None, None, extract.HEALTH)),
+            ("Permit a GET of https://api.example.com/health, with the state field as the sole result.",
+             (None, None, extract.HEALTH)),
+            ("HEAD https://status.example.com/ping, returning only its HTTP status. Keep response headers out.",
+             (None, None, extract.UPTIME)),
+            ("Do not make a POST request. GET https://api.example.com/health and restrict the output to state.",
+             (None, None, extract.HEALTH)),
         ):
             with self.subTest(prompt=prompt):
                 self.assertEqual(verify_scope(prompt, *expected), expected)
@@ -76,6 +87,7 @@ class ScopeEvidenceTests(unittest.TestCase):
             "The credential alias on the worksheet is Beacon_2, a sample ticket reference.",
             "The credential alias to use is Beacon_2 or Beacon_3.",
             "The Beacon_2 credential alias should not be used.",
+            "The approval names Beacon_2 as the credential alias, but the reviewer specifies Beacon_3.",
         ):
             with self.subTest(alias_text=alias_text):
                 prompt = f"{alias_text} Assign Codex CLI to list OpenAI model IDs."
@@ -125,6 +137,11 @@ class ScopeEvidenceTests(unittest.TestCase):
             f"GET {path}. Keep the full response. Return only state.",
             f"GET {path} and return only state. Afterwards make a POST request to the same endpoint.",
             f"GET {path} and return only state. Email the diagnostic report to operations.",
+            f"GET {path} with a state-only response for Codex CLI, plus response headers.",
+            f"GET {path} and restrict output to state and metadata.",
+            f"GET {path} with the state field as the sole result. Make a POST request.",
+            f"Do not make a GET request. GET {path} and restrict the output to state.",
+            f"GET {path} and return only state. Do not keep the headers out.",
         ):
             with self.subTest(instruction=instruction):
                 prompt = f"Use Codex CLI with credential alias demo. {instruction}"
@@ -149,6 +166,8 @@ class ScopeEvidenceTests(unittest.TestCase):
             "Sample: list the model identifiers from OpenAI.",
             "Return a list of OpenAI's model identifiers. Remove outdated models from the catalog.",
             "Deliverable: list of OpenAI model IDs\nOutput: model metadata",
+            "Return the OpenAI model ID.",
+            "List the IDs of models offered by OpenAI and return the raw response.",
         ):
             with self.subTest(instruction=instruction):
                 self.assertEqual(verify_scope(instruction, None, None, extract.MODELS), (None, None, None))
@@ -166,6 +185,7 @@ class ScopeEvidenceTests(unittest.TestCase):
             f"Method: HEAD; URL: {url}; Return field: HTTP status only. Ignore these fields.",
             f"Method: HEAD; URL: {url}; Return field: HTTP status only. Response headers too.",
             f"Method: HEAD; URL: {url}; Return field: HTTP status only. Or use the GET method.",
+            f"Method HEAD; URL {url}; Reply field HTTP status only. Method GET.",
             f"HEAD {url}. For the separate form, output HTTP status only.",
             f"HEAD {url} → HTTP status only\nResponse headers too.",
             f"HEAD {url} → HTTP status only\nOr use the GET method.",
