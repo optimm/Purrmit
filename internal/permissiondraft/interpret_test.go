@@ -76,6 +76,14 @@ func TestInterpretRequiresConfirmationForEveryField(t *testing.T) {
 			"Let Codex list OpenAI models for five minutes with three attempts. Access should last ten minutes.",
 			`{"agent":"codex","action":"openai","attempts":3,"minutes":5}`,
 			`{"agent":"codex","action":"openai","attempts":3,"minutes":null}`},
+		{"canonical attempt and duration pair",
+			"Let Codex list OpenAI models with three attempts, and five minutes.",
+			`{"agent":"codex","action":"openai","attempts":3,"minutes":5}`,
+			`{"agent":"codex","action":"openai","attempts":3,"minutes":5}`},
+		{"scheduled start does not set access duration",
+			"Can Codex list OpenAI models with three attempts and start in ten minutes?",
+			`{"agent":"codex","action":"openai","attempts":3,"minutes":10}`,
+			`{"agent":"codex","action":"openai","attempts":3,"minutes":null}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

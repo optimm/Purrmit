@@ -59,9 +59,9 @@ var (
 	interpretTime         = regexp.MustCompile(`\b(?:minutes?|seconds?|hours?|days?|weeks?)\b`)
 	interpretTimingClause = regexp.MustCompile(`[.!?](?: |$)|, (?:and|but) `)
 	interpretDurationLead = regexp.MustCompile(`^(?:please )?(?:give it |(?:the )?(?:access|permission|duration|lifetime|expiry|expiration|time limit)(?: (?:should|will|can))? (?:is|lasts?|expires? (?:in|after)) )$`)
-	interpretDurationLink = regexp.MustCompile(`\b(?:for|over|within|in) (?:a )?(?:at most |up to |exactly )?$`)
+	interpretDurationLink = regexp.MustCompile(`\b(?:for|over|within|in) (?:a )?(?:at most |up to |exactly |at least |more than |about |around |approximately |roughly )?$`)
 	interpretDurationTail = regexp.MustCompile(`^ (?:after|apart|before|early|later|longer|per|remaining)\b`)
-	interpretExistingTime = regexp.MustCompile(`\b(?:is|are|was|were|be|stay|stays) (?:(?:still|currently) )?(?:valid|available|ready|open) $|\b(?:expires?|lasts?) $`)
+	interpretExistingTime = regexp.MustCompile(`\b(?:is|are|was|were|be|stay|stays) (?:(?:still|currently) )?(?:valid|available|ready|open) $|\b(?:expires?|lasts?|start|launch|finish) $`)
 	interpretTimedReply   = regexp.MustCompile(`\btell me within $`)
 	interpretAttempt      = regexp.MustCompile(`(?:^| )(?P<number>` + diagnosticRange + `) (?:attempts?|try|tries|requests?|retries|(?:api )?calls?)\b`)
 	interpretAttempts     = regexp.MustCompile(`\b(?:attempts?|try|tries|requests?|retries|calls?)\b`)
@@ -225,6 +225,15 @@ func interpretationDuration(text string) int {
 	if interpretRate.MatchString(text) || interpretNegation.MatchString(text) {
 		return 0
 	}
+	// A complete explicit request can pair a bare minute quantity with its
+	// attempt cap. Other phrasing needs a local link to the requested access.
+	number := 2 * diagnosticMinute.SubexpIndex("number")
+	if draft, ok := Explicit(text); ok {
+		match := diagnosticMinute.FindStringSubmatchIndex(text)
+		if match != nil && !interpretDurationLink.MatchString(text[:match[number]]) {
+			return draft.Minutes
+		}
+	}
 	var minutes int
 	for _, clause := range interpretTimingClause.Split(text, -1) {
 		clause = strings.TrimSpace(clause)
@@ -232,7 +241,6 @@ func interpretationDuration(text string) int {
 		if match == nil {
 			continue
 		}
-		number := 2 * diagnosticMinute.SubexpIndex("number")
 		prefix, suffix := clause[:match[number]], clause[match[1]:]
 		if interpretDurationTail.MatchString(suffix) {
 			continue
@@ -244,6 +252,9 @@ func interpretationDuration(text string) int {
 			}
 			action := prefix[:link[0]]
 			if interpretExistingTime.MatchString(action) {
+				continue
+			}
+			if strings.HasPrefix(prefix[link[0]:], "in ") && !interpretAttempt.MatchString(action) {
 				continue
 			}
 			if link[0] == 0 && strings.Contains(suffix, ", ") {
