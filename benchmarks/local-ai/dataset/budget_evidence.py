@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Optional
 
 
 SMALL = dict(zip(
@@ -33,7 +34,7 @@ TIME_LABEL = re.compile(
     rf"[ \t]*(?::|=|\bis\b)[ \t]*(?P<number>{NUMBER})"
 )
 FOLLOWING_UNIT = re.compile(rf"(?:[ \t]+|-)(?P<unit>{UNIT})\b")
-BOUNDARY = re.compile(r"[;!\n]|(?<!\d)\.(?=\s|$)|\.(?=\s+[A-Za-z])")
+BOUNDARY = re.compile(r"[;!\n]|\?(?=\s|$)|(?<!\d)\.(?=\s|$)|\.(?=\s+[A-Za-z])")
 CHOICE = r"or(?:[ \t]+else)?|and/or|to|through|and|–|—|-|/"
 BARE_BEFORE = re.compile(rf"{NUMBER}[ \t]*(?:{CHOICE})[ \t]*$")
 BARE_AFTER = re.compile(
@@ -79,6 +80,85 @@ WITHDRAWN = re.compile(
     r"(?:used|made|withdrawn|canceled|cancelled|revoked)\b"
 )
 UPPER_BOUND = re.compile(r"\b(?:no|not)(?:[ 	]+(?:allow|grant|permit))?[ 	]+more than[ 	]*$")
+
+
+TIME_MODIFIER = r"(?:(?:exactly|at most|up to|no more than|not more than|either|a|an)[ \t]+)*"
+TIME_ROLE = re.compile(
+    r"\b(?:expiry|expiration|ttl|duration|lifetime|(?:access |time )?window|time limit|deadline)"
+    rf"(?:[ \t]*[:=][ \t]*|[ \t]+(?:is|will be|at|of|to|may be|should be)[ \t]+)"
+    rf"(?:after[ \t]+)?{TIME_MODIFIER}$"
+    r"|\b(?:expiry|expiration|ttl|duration|lifetime|window|time limit)[ \t]+`$"
+    r"|\b(?:expir(?:e|es)|(?:cut off|close|end|stop) (?:it|access|the window|it out)|stop)"
+    rf"[ \t]+(?:after|in|at)[ \t]+{TIME_MODIFIER}$"
+    r"|\b(?:access|permission|grant) (?:should |will |can )?(?:last|lasts|stay open for) "
+    rf"{TIME_MODIFIER}$"
+    rf"|^\s*(?:give it|make it expire|let it have)[ \t]+{TIME_MODIFIER}$"
+    rf"|\b(?:grant|give|allow)[ \t]+(?:codex(?: cli)?|claude(?: code)?)[ \t]+{TIME_MODIFIER}$"
+    rf"|^\s*valid for[ \t]+{TIME_MODIFIER}$"
+    rf"|\b(?:set a|use a|give it|let it run for|let the window run for|it's good for|"
+    rf"it should only be open for)[ \t]+{TIME_MODIFIER}$"
+)
+TIME_ATTACHMENT = re.compile(rf"\b(?:for|in|within|over|during)[ \t]+{TIME_MODIFIER}$")
+TIME_ARTICLE = re.compile(r"\s*(?:(?:a|an)[ \t]+)?")
+TIME_REQUEST = re.compile(
+    r"\b(?:allow|grant|permit|authorize|allocate|assign|limit|request|propos(?:e|ed|al)|"
+    r"access|permission|capped|budget|cap|route|draft|prepare|alias|codex|claude)\b"
+    r"|\b(?:let it|give it)\b"
+)
+TIME_NOUN = re.compile(
+    r"^ (?:time )?(?:window|limit|lifetime|duration|grant|access proposal)\b"
+    r"|^ clock for (?:codex(?: cli)?|claude(?: code)?) to\b"
+)
+ATTACHED_TO_ATTEMPTS = re.compile(
+    rf"[ \t,]*(?:(?:or|and)[ \t]+)?(?:(?:for|in|within|over|during|after)[ \t]+)?{TIME_MODIFIER}"
+)
+UNRELATED_TIME_ROLE = re.compile(
+    r"\b(?:reviews?|reviewers?|meetings?|appointments?|standups?|tests?|checks?|"
+    r"jobs?|tasks?|runs?|tickets?|sessions?|trips?|walks?|lunch|breaks?|videos?|timers?|"
+    r"delays?|pauses?|waits?|backoff|intervals?|latenc(?:y|ies)|cooldowns?|timeouts?|"
+    r"tokens?|credentials?)\b"
+    r"(?:[ \t-]+(?:itself|period|duration|window|limit|time|budget|length|is|was|takes?|took|lasts?|lasted|"
+    r"needs?|will|should|starts?|ends?|runs?|expires?|remains?|stays?|currently|still|scheduled|set|to|valid|under|of|"
+    r"for|after|in|at|about|around|approximately|later|exactly|a|an|the|minutes?))*"
+    r"(?:[ \t]*\([ \t]*(?:in[ \t]+)?(?:minutes?|mins?)[ \t]*\))?[ \t]*[:=]?[ \t]*$"
+)
+UNRELATED_TIME_NOUN = re.compile(
+    r"^[ \t]+(?:(?:time )?window (?:for|of) (?:the |a |our )?|to )?"
+    r"(?:review|meeting|appointment|test|standup|break|delay|pause|wait|backoff|interval|"
+    r"cooldown|timeout|timer|video|trip|walk)\b"
+)
+
+
+Candidate = tuple[int, int, str, Optional[int]]
+
+
+def _permission_time(
+    clause: str, before: str, after: str, leading: str, trailing: str,
+    previous: Candidate | None, following: Candidate | None,
+) -> bool:
+    if UNRELATED_TIME_ROLE.search(before.replace("'s ", " ")) or UNRELATED_TIME_NOUN.match(after):
+        return False
+    if TIME_ROLE.search(before) or any(
+        label.start("number") == len(before) for label in TIME_LABEL.finditer(clause)
+    ):
+        return True
+    if TIME_NOUN.match(after) and (
+        TIME_REQUEST.search(before) or TIME_ARTICLE.fullmatch(before) or after.startswith(" clock for ")
+    ):
+        return True
+    if TIME_ATTACHMENT.search(before) and (
+        TIME_REQUEST.search(before) or before.lstrip().startswith("for ") and after.startswith(",")
+    ):
+        return True
+    if previous and previous[2] == "attempts" and ATTACHED_TO_ATTEMPTS.fullmatch(leading):
+        return True
+    if (following and following[2] == "attempts" and ATTACHED_TO_ATTEMPTS.fullmatch(trailing)
+            and TIME_REQUEST.search(before)):
+        return True
+    return not before.strip() and (
+        not after.strip() or bool(re.match(r"^\s+(?:max(?:imum)?|total|only)\b", after))
+        or following is not None and following[2] == "attempts"
+    )
 
 
 def _words_below_hundred(words: list[str]) -> int | None:
@@ -137,7 +217,7 @@ def _field(unit: str) -> str:
     return "other_time"
 
 
-def _candidates(clause: str) -> list[tuple[int, int, str, int | None]]:
+def _candidates(clause: str) -> list[Candidate]:
     candidates = {
         match.start("number"): (
             match.start("number"), match.end(), _field(match["unit"]), _integer(match["number"]),
@@ -177,6 +257,10 @@ def _evidence(prompt: str) -> dict[str, set[int | None]]:
                 or (
                     previous and LINKED.fullmatch(leading) and NEGATED.search(clause[:previous[0]])
                 )
+            ):
+                continue
+            if field == "minutes" and not _permission_time(
+                clause, before, after, leading, trailing, previous, following,
             ):
                 continue
             if NON_CAP.search(leading) and not UPPER_BOUND.search(leading):

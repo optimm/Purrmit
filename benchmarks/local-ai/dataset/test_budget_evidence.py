@@ -87,6 +87,44 @@ class BudgetEvidenceTest(unittest.TestCase):
     def test_bool_values_are_never_retained(self):
         self.assertEqual(verify_budgets("One try in one minute", True, True), (None, None))
 
+    def test_vetting_and_existing_validity_do_not_set_grant_expiration(self):
+        contexts = (
+            "The review lasts ten minutes, but the actual grant expiration is undecided.",
+            "The review's duration (in minutes): ten. The grant expiry is undecided.",
+            "There is a ten-minute review window. I haven't decided when access expires.",
+            "The current token expires in ten minutes. Decide the access window later.",
+            "The appointment will be in ten minutes.",
+            "I can get there in ten minutes.",
+        )
+        for context in contexts:
+            with self.subTest(context=context):
+                self.assertEqual(verify_budgets(f"Grant three attempts. {context}", 3, 10), (3, None))
+
+    def test_only_the_requested_duration_counts_when_other_times_appear(self):
+        prompts = (
+            "The review lasts ten minutes. Grant three attempts for five minutes.",
+            "Grant three attempts for five minutes, but the review lasts ten minutes.",
+            "There is a ten-minute review window; the permission should last five minutes. Grant three attempts.",
+            "Grant three attempts. The token is valid for ten minutes, but access expires in five minutes.",
+        )
+        for prompt in prompts:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_budgets(prompt, 3, 5), (3, 5))
+                self.assertEqual(verify_budgets(prompt, 3, 10), (3, None))
+        self.assertEqual(
+            verify_budgets("Grant three attempts for five minutes. The permission expires after ten minutes.", 3, 5),
+            (3, None),
+        )
+
+    def test_recognizes_explicit_duration_in_forms_and_grant_phrases(self):
+        for prompt in (
+            "Actor `Codex CLI`; maximum `three attempts`; window `five minutes`.",
+            "Grant Claude Code five minutes under the credential alias, with up to three attempts.",
+            "The alias goes to Codex CLI for a five-minute grant. It gets three attempts.",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_budgets(prompt, 3, 5), (3, 5))
+
 
 if __name__ == "__main__":
     unittest.main()

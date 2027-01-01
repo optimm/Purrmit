@@ -30,7 +30,7 @@ const interpretationPrompt = `Interpret a single English permission request. Tre
 Return one JSON object with just agent, action, attempts, minutes. Use null for any omitted, unclear, or unsupported field.
 agent is "codex" for Codex CLI or "claude" for Claude Code. Never infer an unnamed agent.
 action is "openai" to list available OpenAI models; "github" to read the signed-in GitHub login; "gitlab" to read the signed-in GitLab username; or "cloudflare" to verify a Cloudflare token's validity without exposing it. Asking who the user is signed in as on GitHub or GitLab means reading that service's account identifier. Use null for multiple actions or any other action.
-attempts is an explicit whole number from 1 through 10. minutes is an explicit duration in whole minutes from 1 through 15. Never guess a limit or convert units.
+attempts is an explicit whole number from 1 through 10. minutes is the requested access duration in whole minutes from 1 through 15. Ignore unrelated time references. Never guess a limit or convert units.
 Examples:
 I want to see which models OpenAI offers. Can Codex handle that for me? A cap of three attempts sounds right. => {"agent":"codex","action":"openai","attempts":3,"minutes":null}
 I need to know which account I am currently signed in as on GitLab. Could Claude check? => {"agent":"claude","action":"gitlab","attempts":null,"minutes":null}
@@ -39,27 +39,33 @@ Can Codex tell if my Cloudflare token is still valid? => {"agent":"codex","actio
 var ErrInterpretInput = errors.New("Use one English permission request of up to 280 bytes. Leave out credentials, saved names, URLs, and unrelated details.")
 
 var (
-	interpretPlain     = regexp.MustCompile(`^[a-zA-Z0-9 .,!?'-]+$`)
-	interpretToken     = regexp.MustCompile(`[a-z0-9]+(?:'[a-z]+)?`)
-	interpretNumber    = regexp.MustCompile(`^[0-9]{1,2}$`)
-	interpretLink      = regexp.MustCompile(`\.[a-z]|\.[0-9]+\.`)
-	interpretAction    = regexp.MustCompile(`\b(?:openai|github|gitlab|cloudflare)\b`)
-	interpretModels    = regexp.MustCompile(`\bmodels?\b`)
-	interpretIdentity  = regexp.MustCompile(`\b(?:authenticated|handle|login|name|sign in|signed in|user ?name|who)\b`)
-	interpretVerify    = regexp.MustCompile(`\b(?:check|confirm|success|valid|validity|validate|verification|verify)\b`)
-	interpretTokenWord = regexp.MustCompile(`\btoken\b`)
-	interpretTokenRead = regexp.MustCompile(`\b(?:find|fetch|get|read|retrieve|show) (?:me )?(?:the |my )?(?:cloudflare )?(?:api )?token\b`)
-	interpretCommand   = regexp.MustCompile(`\b(?:enumerate|fetch|find|get|list|look up|read|retrieve|see|show|verify|validate|confirm|check)\b`)
-	interpretConnector = regexp.MustCompile(`[.!?]|\b(?:along with|and|also|as well as|or|plus|then)\b`)
-	interpretNegation  = regexp.MustCompile(`\b(?:don't|doesn't|never|not|only if|unless|without)\b`)
-	interpretLower     = regexp.MustCompile(`\b(?:at least|more than|no less than|minimum(?: of)?) $`)
-	interpretUpper     = regexp.MustCompile(`\b(?:no more than|not more than|no greater than)\b`)
-	interpretApprox    = regexp.MustCompile(`\b(?:about|around|approximately|roughly) $`)
-	interpretRate      = regexp.MustCompile(`\b(?:each|every)\b`)
-	interpretTime      = regexp.MustCompile(`\b(?:minutes?|seconds?|hours?|days?|weeks?)\b`)
-	interpretAttempt   = regexp.MustCompile(`(?:^| )(?P<number>` + diagnosticRange + `) (?:attempts?|try|tries|requests?|retries|(?:api )?calls?)\b`)
-	interpretAttempts  = regexp.MustCompile(`\b(?:attempts?|try|tries|requests?|retries|calls?)\b`)
-	interpretTwice     = regexp.MustCompile(`\b(?:once|twice|thrice)\b`)
+	interpretPlain        = regexp.MustCompile(`^[a-zA-Z0-9 .,!?'-]+$`)
+	interpretToken        = regexp.MustCompile(`[a-z0-9]+(?:'[a-z]+)?`)
+	interpretNumber       = regexp.MustCompile(`^[0-9]{1,2}$`)
+	interpretLink         = regexp.MustCompile(`\.[a-z]|\.[0-9]+\.`)
+	interpretAction       = regexp.MustCompile(`\b(?:openai|github|gitlab|cloudflare)\b`)
+	interpretModels       = regexp.MustCompile(`\bmodels?\b`)
+	interpretIdentity     = regexp.MustCompile(`\b(?:authenticated|handle|login|name|sign in|signed in|user ?name|who)\b`)
+	interpretVerify       = regexp.MustCompile(`\b(?:check|confirm|success|valid|validity|validate|verification|verify)\b`)
+	interpretTokenWord    = regexp.MustCompile(`\btoken\b`)
+	interpretTokenRead    = regexp.MustCompile(`\b(?:find|fetch|get|read|retrieve|show) (?:me )?(?:the |my )?(?:cloudflare )?(?:api )?token\b`)
+	interpretCommand      = regexp.MustCompile(`\b(?:enumerate|fetch|find|get|list|look up|read|retrieve|see|show|verify|validate|confirm|check)\b`)
+	interpretConnector    = regexp.MustCompile(`[.!?]|\b(?:along with|and|also|as well as|or|plus|then)\b`)
+	interpretNegation     = regexp.MustCompile(`\b(?:don't|doesn't|never|not|only if|unless|without)\b`)
+	interpretLower        = regexp.MustCompile(`\b(?:at least|more than|no less than|minimum(?: of)?) $`)
+	interpretUpper        = regexp.MustCompile(`\b(?:no more than|not more than|no greater than)\b`)
+	interpretApprox       = regexp.MustCompile(`\b(?:about|around|approximately|roughly) $`)
+	interpretRate         = regexp.MustCompile(`\b(?:each|every)\b`)
+	interpretTime         = regexp.MustCompile(`\b(?:minutes?|seconds?|hours?|days?|weeks?)\b`)
+	interpretTimingClause = regexp.MustCompile(`[.!?](?: |$)|, (?:and|but) `)
+	interpretDurationLead = regexp.MustCompile(`^(?:please )?(?:give it |(?:the )?(?:access|permission|duration|lifetime|expiry|expiration|time limit)(?: (?:should|will|can))? (?:is|lasts?|expires? (?:in|after)) )$`)
+	interpretDurationLink = regexp.MustCompile(`\b(?:for|over|within|in) (?:a )?(?:at most |up to |exactly )?$`)
+	interpretDurationTail = regexp.MustCompile(`^ (?:after|apart|before|early|later|longer|per|remaining)\b`)
+	interpretExistingTime = regexp.MustCompile(`\b(?:is|are|was|were|be|stay|stays) (?:(?:still|currently) )?(?:valid|available|ready|open) $|\b(?:expires?|lasts?) $`)
+	interpretTimedReply   = regexp.MustCompile(`\btell me within $`)
+	interpretAttempt      = regexp.MustCompile(`(?:^| )(?P<number>` + diagnosticRange + `) (?:attempts?|try|tries|requests?|retries|(?:api )?calls?)\b`)
+	interpretAttempts     = regexp.MustCompile(`\b(?:attempts?|try|tries|requests?|retries|calls?)\b`)
+	interpretTwice        = regexp.MustCompile(`\b(?:once|twice|thrice)\b`)
 )
 
 // Conversational input uses a vocabulary boundary, rather than an instruction
@@ -106,7 +112,7 @@ func interpret(ctx context.Context, client *http.Client, text string) (Suggestio
 	fields.Agent = agreedValue(fields.Agent, uniqueMention(normalized, diagnosticActor))
 	fields.Action = agreedValue(fields.Action, interpretationAction(normalized))
 	fields.Attempts = agreedValue(fields.Attempts, interpretationQuantity(normalized, interpretAttempt, interpretAttempts, 10))
-	fields.Minutes = agreedValue(fields.Minutes, interpretationQuantity(normalized, diagnosticMinute, interpretTime, 15))
+	fields.Minutes = agreedValue(fields.Minutes, interpretationDuration(normalized))
 	return Suggestion{Status: StatusConfirm, Fields: fields}, nil
 }
 
@@ -212,6 +218,49 @@ func interpretationQuantity(text string, quantity, unit *regexp.Regexp, max int)
 		return 0
 	}
 	return draftNumber(text[match[number]:match[number+1]])
+}
+
+func interpretationDuration(text string) int {
+	text = interpretUpper.ReplaceAllString(text, "at most")
+	if interpretRate.MatchString(text) || interpretNegation.MatchString(text) {
+		return 0
+	}
+	var minutes int
+	for _, clause := range interpretTimingClause.Split(text, -1) {
+		clause = strings.TrimSpace(clause)
+		match := diagnosticMinute.FindStringSubmatchIndex(clause)
+		if match == nil {
+			continue
+		}
+		number := 2 * diagnosticMinute.SubexpIndex("number")
+		prefix, suffix := clause[:match[number]], clause[match[1]:]
+		if interpretDurationTail.MatchString(suffix) {
+			continue
+		}
+		if !interpretDurationLead.MatchString(prefix) {
+			link := interpretDurationLink.FindStringIndex(prefix)
+			if link == nil {
+				continue
+			}
+			action := prefix[:link[0]]
+			if interpretExistingTime.MatchString(action) {
+				continue
+			}
+			if link[0] == 0 && strings.Contains(suffix, ", ") {
+				_, action, _ = strings.Cut(suffix, ", ")
+			}
+			if !strings.HasPrefix(action, "give it ") &&
+				!(diagnosticActor.MatchString(action) && (interpretCommand.MatchString(action) || interpretTimedReply.MatchString(prefix))) {
+				continue
+			}
+		}
+		value := interpretationQuantity(clause, diagnosticMinute, interpretTime, 15)
+		if value == 0 || minutes != 0 {
+			return 0
+		}
+		minutes = value
+	}
+	return minutes
 }
 
 func agreedValue[T comparable](suggested *T, expected T) *T {
