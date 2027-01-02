@@ -4,7 +4,7 @@ import { AgentSessions } from './agent-sessions';
 import { AgentProfiles } from './agent-profiles';
 import { Approvals } from './approvals';
 import { AgentOnboarding } from './onboarding';
-import { brokerFlag, call, errorText, scopeText, type AccessProfile, type AppConfig, type Overview, type Preview } from './control';
+import { brokerFlag, call, errorText, listAgentProfiles, scopeText, type AccessProfile, type AppConfig, type Overview, type Preview } from './control';
 import { useCredentialReminders } from './credential-reminders';
 import { countDueCredentials, localCalendarDate } from './reminder-dates';
 import { Badge, Card, Empty, Heading, Icon, Repo } from './ui';
@@ -25,19 +25,19 @@ type Workspace = { overview: Overview; managedOffline: boolean; app?: AppConfig 
 
 const externalBrokerCommand = 'go build -o ./bin/agent-security ./cmd/agent-security\n./bin/agent-security serve --repo acme/widget --pr 42';
 
-function WorkspaceSetup({starting, error, start, retry}: {
-  starting: boolean; error: string; start: () => void; retry: () => void;
+function WorkspaceSetup({starting, error, start, retry, secondary}: {
+  starting: boolean; error: string; start: () => void; retry: () => void; secondary: boolean;
 }) {
   return <>
-    <Heading kicker="Workspace setup" title="Welcome to Access desk">
+    {!secondary && <Heading kicker="Workspace setup" title="GitHub workspace">
       Start a local example to try the approval and read workflow.
-    </Heading>
-    <Card title="Offline workspace">
+    </Heading>}
+    <Card title="Try an offline GitHub example">
       <Repo resource={{Repo: 'acme/widget', PR: 42}}>Example pull request with fixture data</Repo>
-      <p className="sub setup-description">The desk runs the broker locally. No credentials or network access are needed.</p>
+      <p className="sub setup-description">Preview and approve a sample pull request read without credentials or network access.</p>
       {error && <p className="feedback error setup-error" role="alert">{error}</p>}
       <div className="actions">
-        <button className="btn primary" disabled={starting} onClick={start}>{starting ? 'Starting offline workspace…' : 'Start offline workspace'}</button>
+        <button className={secondary ? 'btn' : 'btn primary'} disabled={starting} onClick={start}>{starting ? 'Starting offline workspace…' : 'Start offline workspace'}</button>
       </div>
     </Card>
     <Card title="External broker">
@@ -45,6 +45,24 @@ function WorkspaceSetup({starting, error, start, retry}: {
       <div className="actions"><button className="btn" disabled={starting} onClick={retry}>Retry connection</button></div>
     </Card>
   </>;
+}
+
+function FirstRun({primary, starting, onSetup}: {primary: boolean; starting: boolean; onSetup: () => void}) {
+  const Title = primary ? 'h1' : 'h2';
+  return <section className="first-run" aria-labelledby="first-run-title">
+    <div className="kicker">Get started with Purrmit</div>
+    <Title id="first-run-title">Give your agent limited access</Title>
+    <p className="sub">Connect Codex CLI or Claude Code using a credential you keep in your Mac’s Keychain.</p>
+    <ol className="first-run-path">
+      <li><Icon name="vault"/><div><strong>Add a credential</strong><p>Enter the secret in a native macOS dialog.</p></div></li>
+      <li><Icon name="profiles"/><div><strong>Limit access</strong><p>Set one action, an attempt cap, and a session lifetime.</p></div></li>
+      <li><Icon name="sessions"/><div><strong>Connect and review</strong><p>Approve the first tool call and review it in Sessions.</p></div></li>
+    </ol>
+    <div className="first-run-actions">
+      <button className="btn primary" type="button" disabled={starting} onClick={onSetup}>Set up an agent</button>
+      <span className="small">Setup works without a GitHub workspace.</span>
+    </div>
+  </section>;
 }
 
 function activeGrant(overview: Overview, id: string) {
@@ -56,8 +74,11 @@ function App() {
   const [view, setView] = useState<View>('approvals');
   const [agentSetup, setAgentSetup] = useState(false);
   const [agentSetupBusy, setAgentSetupBusy] = useState(false);
+  const [noAgentProfiles, setNoAgentProfiles] = useState(false);
   const setupEntry = useRef<HTMLButtonElement>(null);
   const restoreSetupFocus = useRef(false);
+  const focusSessions = useRef(false);
+  const sessionsTitle = useRef<HTMLHeadingElement>(null);
   const currentView = useRef<View>('approvals');
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [connectionError, setConnectionError] = useState('');
@@ -131,6 +152,16 @@ function App() {
   }, [clearRead]);
 
   const connected = !!workspace;
+  useEffect(() => {
+    if (view !== 'approvals') return;
+    let active = true;
+    void listAgentProfiles().then(profiles => {
+      if (active) setNoAgentProfiles(profiles.length === 0);
+    }, () => {
+      if (active) setNoAgentProfiles(false);
+    });
+    return () => { active = false; };
+  }, [view]);
   useEffect(() => { void refresh(true); }, [refresh]);
   useEffect(() => {
     if (!connected) return;
@@ -145,6 +176,7 @@ function App() {
   const navigate = useCallback((next: View) => {
     if (next === currentView.current) return;
     setAgentSetup(false);
+    setNoAgentProfiles(false);
     clearRead();
     setFeedback(null);
     currentView.current = next;
@@ -152,12 +184,25 @@ function App() {
     viewport.current?.scrollTo(0, 0);
   }, [clearRead]);
 
+  function openAgentSetup() {
+    navigate('profiles');
+    setAgentSetup(true);
+    viewport.current?.scrollTo(0, 0);
+  }
+
   useEffect(() => {
     if (view === 'profiles' && !agentSetup && restoreSetupFocus.current) {
       restoreSetupFocus.current = false;
       setupEntry.current?.focus();
     }
   }, [view, agentSetup]);
+
+  useEffect(() => {
+    if (view === 'sessions' && focusSessions.current) {
+      focusSessions.current = false;
+      sessionsTitle.current?.focus();
+    }
+  }, [view]);
 
   useEffect(() => {
     const review = () => {
@@ -308,6 +353,7 @@ function App() {
 
   const { overview, app, managedOffline } = workspace ?? {};
   const pending = overview?.Pending ?? [];
+  const showFirstRun = view === 'approvals' && noAgentProfiles && pending.length === 0 && !open && menuReview !== 'refreshing';
   const grants = overview?.Grants ?? [];
   const profiles = overview?.Profiles ?? [];
   const selected = pending.find(preview => preview.Version === selection?.Version && preview.Digest === selection.Digest);
@@ -344,7 +390,7 @@ function App() {
       <nav aria-label="Workspace">{section('Access')}{section('Oversight')}</nav>
       <div className="nav-footer">
         {window.runtime && <p className="small menu-hint">Closing hides this window. Use the menu bar shield or bring the app forward from the Dock and use Access.</p>}
-        <div className="userchip"><span className="avatar">{overview?.Policy.Human.slice(0, 2).toUpperCase() || 'AS'}</span>
+        <div className="userchip"><span className="avatar">{overview?.Policy.Human.slice(0, 2).toUpperCase() || 'LW'}</span>
           <div><strong>{overview?.Policy.Human ?? 'Local workspace'}</strong>
             <span>{managedOffline ? 'Local fixture account' : overview ? 'Broker policy account' : 'Broker connection'}</span></div>
         </div>
@@ -354,12 +400,13 @@ function App() {
       <header className="topline">
         <span className="eyebrow">{!overview && setupAvailable && view === 'approvals' ? 'Workspace setup' : <>{views[view].section} <span aria-hidden="true">/</span> {views[view].label}</>}</span>
         <div className="top-actions">
-          <Badge tone={connected ? app ? 'green' : 'amber' : 'neutral'}>{connected ? app ? 'GitHub App' : managedOffline ? 'Offline workspace' : 'Offline broker' : connecting ? 'Connecting' : starting ? 'Starting' : 'Disconnected'}</Badge>
+          <Badge tone={connected ? app ? 'green' : 'amber' : 'neutral'}>{connected ? app ? 'GitHub App' : managedOffline ? 'Offline workspace' : 'Offline broker' : connecting ? 'Connecting' : starting ? 'Starting' : 'GitHub disconnected'}</Badge>
           <button type="button" className="btn icon-button" aria-label="Refresh workspace" title="Refresh workspace" disabled={connecting || starting || !!operation || !!readID || menuReview === 'refreshing'} onClick={() => void refresh(true)}><Icon name="refresh"/></button>
         </div>
       </header>
       <div className="view" ref={viewport}>
         <div className="page">
+          {showFirstRun && <FirstRun primary={!overview} starting={starting} onSetup={openAgentSetup}/>}
           <div hidden={view !== 'vault'}><Vault active={view === 'vault'} app={app} policy={overview?.Policy} reminders={reminders} today={today}/></div>
           {view === 'profiles' && agentSetup && <AgentOnboarding onBusy={setAgentSetupBusy} onCredentialChange={reminders.refresh}
             onClose={() => {
@@ -367,10 +414,10 @@ function App() {
               setAgentSetup(false);
               viewport.current?.scrollTo(0, 0);
             }}
-            onSessions={() => navigate('sessions')}/>}
+            onSessions={() => { focusSessions.current = true; navigate('sessions'); }}/>}
           {view === 'profiles' && !agentSetup && <>
             <Heading kicker="Reusable limits" title="Profiles" action={<button ref={setupEntry} className="btn primary" type="button" disabled={agentSetupBusy}
-              onClick={() => { setAgentSetup(true); viewport.current?.scrollTo(0, 0); }}><Icon name="plus"/>Set up an agent</button>}/>
+              onClick={openAgentSetup}><Icon name="plus"/>Set up an agent</button>}/>
             <AgentProfiles/>
             {!overview && <Card title="GitHub access profiles">
               <p className="sub">{connecting ? 'Connecting to the workspace broker…' : 'Connect to a GitHub workspace broker to manage its access profiles.'}</p>
@@ -378,7 +425,7 @@ function App() {
           </>}
           {(view === 'sessions' || view === 'activity') && <>
             {view === 'sessions'
-              ? <Heading kicker="Granted access" title="Sessions" action={<button className="btn" onClick={() => navigate('activity')}><Icon name="activity"/>View activity</button>}/>
+              ? <Heading kicker="Granted access" title="Sessions" titleRef={sessionsTitle} action={<button className="btn" onClick={() => navigate('activity')}><Icon name="activity"/>View activity</button>}/>
               : <Heading kicker="Audit trail" title="Activity"/>}
             <AgentSessions key={view} history={view === 'activity'}/>
             {!overview && <Card title={view === 'sessions' ? 'GitHub sessions' : 'GitHub receipts'}>
@@ -386,7 +433,7 @@ function App() {
             </Card>}
           </>}
           {view === 'vault' || agentSetup || (view !== 'approvals' && !overview) ? null : !overview ? connecting ? <Empty title="Connecting to the broker">Loading workspace policy and receipts.</Empty> :
-            setupAvailable ? <WorkspaceSetup starting={starting} error={setupError} start={() => void startOffline()} retry={() => void refresh(true)}/> :
+            setupAvailable ? <WorkspaceSetup secondary={showFirstRun} starting={starting} error={setupError} start={() => void startOffline()} retry={() => void refresh(true)}/> :
             <Empty title="Broker disconnected">
               <p>{connectionError || 'The access desk could not load the broker.'}</p>
               <p>From the repository root, start an offline broker in a terminal. Use the same state directory as the desktop.</p>

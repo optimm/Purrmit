@@ -130,7 +130,10 @@ export function AgentSessions({history}: {history: boolean}) {
       <button className="btn" type="button" onClick={() => setRevision(current => current + 1)}>Retry</button>
     </div> : sessions === null ? <p className="sub" role="status">Loading local MCP sessions…</p> :
       history && activityView === 'timeline' ? <AgentTimeline sessions={sessions}/> :
-      visible.length === 0 ? <p className="sub">{history ? 'No approved MCP sessions have been recorded yet.' : 'No local MCP sessions are active.'}</p> :
+      visible.length === 0 ? <div className="agent-session-empty">
+        <p className="sub">{history ? 'No approved MCP sessions have been recorded yet.' : 'No local MCP sessions are active.'}</p>
+        {!history && <p className="small">Call a Purrmit tool from your connected launcher and review the native approval. Completed sessions appear in Activity.</p>}
+      </div> :
         <ul className="agent-session-list">
           {visible.map(session => <SessionRecord key={session.ID} session={session} history={history} revoking={revoking} revoke={id => void revoke(id)}/>)}
         </ul>}

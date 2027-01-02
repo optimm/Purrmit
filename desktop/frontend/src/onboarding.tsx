@@ -76,6 +76,7 @@ export function AgentOnboarding({onClose, onSessions, onBusy, onCredentialChange
   const claude = agent === 'claude';
   const launcher = agent ? agentLabels[agent] : '';
   const file = claude ? 'the selected project’s .mcp.json' : 'the Codex CLI config.toml';
+  const canTry = status === null || status === 'configured';
 
   return <div className="agent-onboarding">
     <Heading kicker="Profiles" title="Set up an agent"
@@ -89,7 +90,7 @@ export function AgentOnboarding({onClose, onSessions, onBusy, onCredentialChange
       <h2 ref={stepHeading} tabIndex={-1}>{titles[step - 1]}</h2>
     </div>
     {step === 1 && <Card title="Agent launcher">
-      <p className="sub">Use a credential saved in desktop Vault, or add one during setup. For CLI-added credentials, use Manual MCP configuration in Profiles.</p>
+      <p className="sub">Choose the launcher you have installed. In the next step, use a credential from Vault or enter a new one in a native macOS dialog.</p>
       <fieldset className="onboarding-launchers" aria-label="Agent launcher">
         {launchers.map(launcherID => <label key={launcherID} className="onboarding-choice">
           <input type="radio" name="agent-launcher" checked={agent === launcherID} onChange={() => {
@@ -134,18 +135,22 @@ export function AgentOnboarding({onClose, onSessions, onBusy, onCredentialChange
       {status === 'missing' && <SetupFeedback message={`Missing MCP entry in ${file}. Go back to Connect and add the entry.`}/>}
       {status === 'conflict' && <SetupFeedback error message={`Conflicting MCP entry in ${file}. Review the entry before running Connect again. Manual MCP configuration is available in Profiles.`}/>}
       {feedback && <SetupFeedback {...feedback}/>}
-      <p className="small">This file check cannot verify launcher approval or runtime activity.</p>
-      <ul className="onboarding-next">
-        <li>Restart or reload {launcher}.{claude && ' If prompted, enable the project MCP server.'}</li>
-        <li>Approve the first tool call in each MCP session in the native dialog.</li>
-        <li>Open Sessions to see recorded activity.</li>
-      </ul>
+      <p className="small">Check setup inspects the configuration file. A tool call in {launcher} exercises the connection.</p>
+      {canTry && <div className="onboarding-first-call">
+        <h3>Try one tool call</h3>
+        <ol className="onboarding-next">
+          <li>Restart or reload {launcher}.{claude && ' If prompted, enable the project MCP server.'}</li>
+          <li>Send this prompt in {launcher}<div className="onboarding-prompt">Use <code>{profile.Action}</code> from the <code>{profile.Name}</code> MCP server once.</div></li>
+          <li>Review the native approval dialog. Approve only if the action and limits match your intent.</li>
+          <li>Open Sessions to review active access. Open Activity for completed or expired sessions.</li>
+        </ol>
+      </div>}
       <div className="actions">
         <button className="btn" type="button" disabled={busy} onClick={() => { setConnected(false); goTo(4); }}>Back</button>
         <button className="btn" type="button" disabled={busy} onClick={() => void launcherAction('check')}>{busy ? 'Checking…' : 'Check setup'}</button>
         <span className="spacer"/>
-        <button className="btn" type="button" disabled={busy} onClick={() => { if (!pending.current) onSessions(); }}>View Sessions</button>
-        <button className="btn primary" type="button" disabled={busy} onClick={() => { if (!pending.current) onClose(); }}>Finish</button>
+        <button className="btn" type="button" disabled={busy} onClick={() => { if (!pending.current) onClose(); }}>Finish</button>
+        <button className="btn primary" type="button" disabled={busy} onClick={() => { if (!pending.current) onSessions(); }}>View Sessions</button>
       </div>
     </Card>}
     <p className="small onboarding-retention">Saved credentials, profiles, and launcher entries stay in place when you leave setup.</p>

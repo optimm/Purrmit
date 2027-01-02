@@ -88,6 +88,8 @@ export function SetupPermissions({agent, draft, step, onStep, onSaved, onBusy, o
   const chosenIntegration = knownSelection?.integration ?? integration;
   const template = apiTemplates.find(item => item.id === chosenIntegration);
   const chosenAction = template ? 'api.read' : chosenIntegration;
+  const integrationHint = chosenAction === 'openai.models.list' ? 'Have a dedicated OpenAI API key ready.'
+    : chosenAction === 'api.read' ? 'Have the integration’s bearer token ready.' : '';
   const chosenMethod = template ? 'GET' : knownScope?.Action === 'api.read' ? knownScope.Method : method;
   const chosenEndpoint = template?.endpoint ?? (knownScope?.Action === 'api.read' ? knownScope.Endpoint : endpoint);
   const duplicateCredential = adding && !!labels?.includes(credential);
@@ -219,7 +221,7 @@ export function SetupPermissions({agent, draft, step, onStep, onSaved, onBusy, o
   const backButton = <button className="btn" type="button" disabled={operation === 'continuing' || operation === 'saving'} onClick={back}>Back</button>;
 
   if (step === 2) return <Card title="Desktop Vault">
-    <p className="sub">For CLI-added credentials, use Manual MCP configuration in Profiles.</p>
+    <p className="sub">Vault stores credentials in macOS Keychain. Choose the integration the credential is for.</p>
     <form onSubmit={advance}>
       <fieldset disabled={operation !== null || labels === null}>
         <div className="profile-fields">
@@ -245,20 +247,20 @@ export function SetupPermissions({agent, draft, step, onStep, onSaved, onBusy, o
           </label>}
         </div>
         <div className="profile-fields">
-          <label className="onboarding-integration-wide"><span className="label">Integration</span>
+          <label className="onboarding-integration-wide"><span className="label" id="setup-integration-label">Integration</span>
             <select value={chosenIntegration} required disabled={knownSelection !== undefined}
               onChange={event => {
                 setDraftIntegration('');
                 resetScope(event.target.value as Integration | '');
-              }} aria-describedby="setup-integration-hint">
+              }} aria-labelledby="setup-integration-label" aria-describedby="setup-integration-hint">
               <option value="">Choose an integration</option>
               <option value="openai.models.list">OpenAI models</option>
               {apiTemplates.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}
               <option value="api.read">Custom HTTPS API</option>
             </select>
             <small className="field-hint" id="setup-integration-hint">{adding
-              ? 'Purrmit opens a native macOS dialog for the secret.'
-              : 'Choose the integration that matches the credential saved in Vault.'}</small>
+              ? <>{integrationHint && `${integrationHint} `}Purrmit asks for the secret in a native macOS dialog.</>
+              : 'For CLI-added credentials, use Manual MCP configuration in Profiles.'}</small>
           </label>
         </div>
         {template && <dl className="onboarding-summary onboarding-integration-preview">
@@ -295,6 +297,7 @@ export function SetupPermissions({agent, draft, step, onStep, onSaved, onBusy, o
   if (!selection) return null;
   const scope = selection.scope;
   return <Card title="Agent profile">
+    <p className="sub">Set limits for this single action. Purrmit asks for native approval when the agent first calls the tool in each session.</p>
     <dl className="onboarding-summary">
       <div><dt>Credential</dt><dd>{selection.credential}</dd></div>
       <div><dt>Launcher</dt><dd>{agentLabels[agent]}</dd></div>

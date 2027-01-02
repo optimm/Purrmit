@@ -1,4 +1,4 @@
-import React, { type ReactNode } from 'react';
+import React, { type ReactNode, type Ref } from 'react';
 import { scopeText, type Resource, type Role } from './control';
 
 export const icons = {
@@ -18,9 +18,11 @@ export type IconName = keyof typeof icons;
 export function Icon({name}: {name: IconName}) {
   return <svg className="icon" aria-hidden="true" viewBox="0 0 24 24">{icons[name]}</svg>;
 }
-export function Heading({kicker, title, children, action}: {kicker: string; title: string; children?: ReactNode; action?: ReactNode}) {
+export function Heading({kicker, title, titleRef, children, action}: {
+  kicker: string; title: string; titleRef?: Ref<HTMLHeadingElement>; children?: ReactNode; action?: ReactNode;
+}) {
   return <header className="heading">
-    <div><div className="kicker">{kicker}</div><h1>{title}</h1>{children && <p className="sub">{children}</p>}</div>
+    <div><div className="kicker">{kicker}</div><h1 ref={titleRef} tabIndex={titleRef ? -1 : undefined}>{title}</h1>{children && <p className="sub">{children}</p>}</div>
     {action && <div className="heading-action">{action}</div>}
   </header>;
 }

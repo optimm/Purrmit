@@ -72,8 +72,19 @@
 .onboarding-integration-preview { grid-template-columns: minmax(0, 1fr); }
 .onboarding-integration-preview dd.field-hint { font-weight: 400; }
 .onboarding-integration-wide { grid-column: 1 / -1; }
-.onboarding-next { padding-left: 19px; color: var(--muted); font-size: 13px; }
+.onboarding-first-call { margin-top: 15px; padding: 13px; border-radius: 8px; background: var(--surface); }
+.onboarding-first-call h3 { margin: 0 0 7px; font-size: 13px; }
+.onboarding-next { margin: 0; padding-left: 19px; color: var(--muted); font-size: 13px; }
 .onboarding-next li + li { margin-top: 4px; }
+.onboarding-prompt {
+  margin: 4px 0 7px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
 .onboarding-retention { margin: 4px 0 0; }
 
 @media (max-width: 560px) {

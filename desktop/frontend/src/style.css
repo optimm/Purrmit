@@ -210,6 +210,41 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 10p
 .empty-icon .icon { width: 19px; height: 19px; }
 .command { width: fit-content; max-width: 100%; padding: 10px; margin: 12px auto; text-align: left; white-space: pre-wrap; background: var(--surface); color: var(--ink); border-radius: 7px; }
 .setup-description, .setup-error { margin-top: 12px; }
+.first-run {
+  margin-bottom: 22px;
+  padding: 24px;
+  border: 1px solid #d9d8f4;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f2f0ff, #fbfaff 68%);
+}
+.first-run :is(h1, h2) { margin: 6px 0 7px; font-size: clamp(22px, 3vw, 29px); line-height: 1.15; letter-spacing: -.028em; }
+.first-run-path {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 0;
+  margin: 19px 0;
+  list-style: none;
+}
+.first-run-path li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.first-run-path .icon { margin-top: 2px; color: var(--accent-dark); }
+.first-run-path strong { display: block; margin-bottom: 2px; font-size: 13px; }
+.first-run-path p { color: var(--muted); font-size: 12px; }
+.first-run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 13px; }
+.agent-session-empty .small { margin-top: 5px; }
+@media (max-width: 680px) {
+  .first-run { padding: 16px; }
+  .first-run-path { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .first-run-path li { padding: 8px 10px; }
+}
 .onboarding-steps { display: grid; gap: 10px; margin: 0; padding-left: 22px; color: var(--muted); font-size: 13px; }
 .onboarding-steps li::marker { color: var(--accent-dark); font-weight: 700; }
 .onboarding-steps strong { color: var(--ink); }
