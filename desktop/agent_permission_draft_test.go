@@ -34,12 +34,12 @@ func TestExplicitPermissionDraft(t *testing.T) {
 		text string
 		want PermissionDraft
 	}{
-		{validDraftText, PermissionDraft{"codex", "openai", 3, 5}},
-		{"Let Claude read the GitHub login for 5 minutes with 3 attempts.", PermissionDraft{"claude", "github", 3, 5}},
-		{"Let Codex read the GitLab username for 5 minutes with 3 attempts.", PermissionDraft{"codex", "gitlab", 3, 5}},
-		{"Let Claude verify the Cloudflare token for 5 minutes with 3 attempts.", PermissionDraft{"claude", "cloudflare", 3, 5}},
-		{"Allow Claude Code to list OpenAI model IDs with two tries for six minutes.", PermissionDraft{"claude", "openai", 2, 6}},
-		{"Please permit Codex CLI to get the GitHub login for a fifteen-minute window, with at most ten requests!", PermissionDraft{"codex", "github", 10, 15}},
+		{validDraftText, PermissionDraft{Agent: "codex", Integration: "openai", Cap: 3, Minutes: 5}},
+		{"Let Claude read the GitHub login for 5 minutes with 3 attempts.", PermissionDraft{Agent: "claude", Integration: "github", Cap: 3, Minutes: 5}},
+		{"Let Codex read the GitLab username for 5 minutes with 3 attempts.", PermissionDraft{Agent: "codex", Integration: "gitlab", Cap: 3, Minutes: 5}},
+		{"Let Claude verify the Cloudflare token for 5 minutes with 3 attempts.", PermissionDraft{Agent: "claude", Integration: "cloudflare", Cap: 3, Minutes: 5}},
+		{"Allow Claude Code to list OpenAI model IDs with two tries for six minutes.", PermissionDraft{Agent: "claude", Integration: "openai", Cap: 2, Minutes: 6}},
+		{"Please permit Codex CLI to get the GitHub login for a fifteen-minute window, with at most ten requests!", PermissionDraft{Agent: "codex", Integration: "github", Cap: 10, Minutes: 15}},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			got, ok := explicitPermissionDraft(tc.text)
@@ -160,7 +160,7 @@ func TestPermissionDraftLoopback(t *testing.T) {
 	defer transport.CloseIdleConnections()
 	client := *permissionDraftClient
 	client.Transport = transport
-	if got, err := draftAgentPermissions(t.Context(), &client, validDraftText); err != nil || got != (PermissionDraft{"codex", "openai", 3, 5}) {
+	if got, err := draftAgentPermissions(t.Context(), &client, validDraftText); err != nil || got != (PermissionDraft{Agent: "codex", Integration: "openai", Cap: 3, Minutes: 5}) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	if _, err := draftAgentPermissions(t.Context(), &client, validDraftText); !errors.Is(err, errPermissionDraftOffline) {
