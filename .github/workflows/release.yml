@@ -9,6 +9,10 @@ name: Release alpha
         description: Keep the GitHub prerelease in draft and skip publishing the image
         type: boolean
         default: false
+      image-only:
+        description: Build and publish only the Linux image from the release tag (dispatch from main)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,35 +30,45 @@ jobs:
   verify-ref:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
     steps:
-      - name: Require a run against the release tag
+      - name: Require the release tag or an image-only dispatch from main
+        env:
+          IMAGE_ONLY: ${{ inputs.image-only }}
+          KEEP_DRAFT: ${{ inputs.keep-draft }}
         run: |
-          if [ "$GITHUB_REF" != "refs/tags/$RELEASE_TAG" ]; then
+          if [ "$IMAGE_ONLY" = true ]; then
+            if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [ "$GITHUB_REF" != refs/heads/main ] || [ "$KEEP_DRAFT" = true ]; then
+              echo "::error::Dispatch image-only mode from main with keep-draft disabled."
+              exit 1
+            fi
+          elif [ "$GITHUB_REF" != "refs/tags/$RELEASE_TAG" ]; then
             echo "::error::Select the $RELEASE_TAG tag when dispatching this workflow."
             exit 1
           fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.image-only && format('refs/tags/{0}', env.RELEASE_TAG) || '' }}
+      - name: Record the source commit
+        id: source
+        run: |
+          commit=$(git rev-parse --verify HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
   cli:
     name: CLI archive (${{ matrix.os }}/${{ matrix.arch }})
     needs: verify-ref
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{ matrix.os == 'darwin' && (matrix.arch == 'arm64' && 'macos-15' || 'macos-15-intel')
+          || (matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04') }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            os: darwin
-            arch: arm64
-          - runner: macos-15-intel
-            os: darwin
-            arch: amd64
-          - runner: ubuntu-24.04
-            os: linux
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            os: linux
-            arch: arm64
+        os: ${{ fromJSON(inputs.image-only && '["linux"]' || '["darwin", "linux"]') }}
+        arch: [arm64, amd64]
     env:
       CGO_ENABLED: '1'
       RELEASE_OS: ${{ matrix.os }}
@@ -63,6 +77,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          ref: ${{ needs.verify-ref.outputs.commit }}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
@@ -78,6 +93,7 @@ jobs:
 
   desktop:
     name: Desktop ZIP (macOS arm64)
+    if: ${{ !inputs.image-only }}
     needs: verify-ref
     runs-on: macos-15
     timeout-minutes: 30
@@ -119,6 +135,7 @@ jobs:
 
   prerelease:
     name: Stage and publish the GitHub prerelease
+    if: ${{ !inputs.image-only }}
     needs: [cli, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -171,7 +188,7 @@ jobs:
 
   test-image:
     name: Run the Linux image (${{ matrix.arch }})
-    needs: cli
+    needs: [verify-ref, cli]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
@@ -188,6 +205,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          ref: ${{ needs.verify-ref.outputs.commit }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cli-linux-${{ matrix.arch }}
@@ -206,7 +224,7 @@ jobs:
   publish-image:
     name: Publish the multiarch image
     if: github.repository == 'optimm/Purrmit' && !inputs.keep-draft
-    needs: test-image
+    needs: [verify-ref, test-image]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -216,6 +234,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          ref: ${{ needs.verify-ref.outputs.commit }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: cli-linux-*
@@ -237,7 +256,7 @@ jobs:
           done
           docker buildx build --platform linux/amd64,linux/arm64 --push \
             --label "org.opencontainers.image.version=$version" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.revision=$(git rev-parse --verify HEAD)" \
             --tag "$IMAGE_REPOSITORY:$version" .
           docker buildx imagetools inspect --raw "$IMAGE_REPOSITORY:$version" | jq -e '
             [.manifests[].platform | select(.os == "linux") | .architecture]
