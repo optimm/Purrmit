@@ -44,7 +44,7 @@ static bool verify_agent_process(int pid, bool claude) {
 */
 import "C"
 
-import "agent-security/internal/agentprofile"
+import "github.com/optimm/Purrmit/internal/agentprofile"
 
 func signedAgentProcess(pid int, agent string) bool {
 	switch agent {

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 const (

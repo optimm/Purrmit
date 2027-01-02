@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/github"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/github"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 func TestFixturesDescribeRepeatRun(t *testing.T) {

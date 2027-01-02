@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"agent-security/internal/github"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/github"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 const pinnedHead = "7c92a3e0123456789abcdef0123456789abcdef0"

@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"agent-security/internal/agentprofile"
-	"agent-security/internal/permissiondraft"
+	"github.com/optimm/Purrmit/internal/agentprofile"
+	"github.com/optimm/Purrmit/internal/permissiondraft"
 )
 
 // PermissionDraft holds the proposed values for the desktop permission form.

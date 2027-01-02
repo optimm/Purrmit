@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/ledger/sqlite"
+	"github.com/optimm/Purrmit/internal/ledger/sqlite"
 )
 
 func TestDemoDatabaseKeepsReceipt(t *testing.T) {

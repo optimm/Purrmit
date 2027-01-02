@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/github"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/github"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 var resource = plan.Resource{Repo: "acme/widget", PR: 42}

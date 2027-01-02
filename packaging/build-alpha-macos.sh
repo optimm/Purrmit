@@ -55,7 +55,7 @@ export CGO_CXXFLAGS="$CGO_CFLAGS" CGO_LDFLAGS="$CGO_CFLAGS"
 echo "Building $release from $commit."
 (
     cd "$source"
-    go build -trimpath -o "$payload/purrmit" ./cmd/agent-security
+    go build -trimpath -o "$payload/purrmit" ./cmd/purrmit
     ./desktop/build-macos.sh
 )
 codesign --force --sign - "$payload/purrmit"

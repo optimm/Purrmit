@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"agent-security/internal/ledger"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/ledger"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 const (

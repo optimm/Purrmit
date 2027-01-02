@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"agent-security/internal/vault"
+	"github.com/optimm/Purrmit/internal/vault"
 	"github.com/pelletier/go-toml/v2"
 )
 

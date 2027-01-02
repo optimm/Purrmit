@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"agent-security/internal/credentialpolicy"
-	"agent-security/internal/vault"
+	"github.com/optimm/Purrmit/internal/credentialpolicy"
+	"github.com/optimm/Purrmit/internal/vault"
 )
 
 var (

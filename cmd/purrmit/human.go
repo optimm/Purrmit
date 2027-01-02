@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"agent-security/internal/control"
-	"agent-security/internal/github"
-	"agent-security/internal/launcher"
-	"agent-security/internal/plan"
-	"agent-security/internal/transport"
+	"github.com/optimm/Purrmit/internal/control"
+	"github.com/optimm/Purrmit/internal/github"
+	"github.com/optimm/Purrmit/internal/launcher"
+	"github.com/optimm/Purrmit/internal/plan"
+	"github.com/optimm/Purrmit/internal/transport"
 )
 
 const serveOp = "serve"

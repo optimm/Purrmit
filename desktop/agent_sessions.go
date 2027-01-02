@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"agent-security/internal/agentactivity"
-	"agent-security/internal/agentprofile"
+	"github.com/optimm/Purrmit/internal/agentactivity"
+	"github.com/optimm/Purrmit/internal/agentprofile"
 )
 
 var (

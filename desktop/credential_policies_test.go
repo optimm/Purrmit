@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"agent-security/internal/credentialpolicy"
+	"github.com/optimm/Purrmit/internal/credentialpolicy"
 )
 
 func TestCredentialPolicyBridge(t *testing.T) {

@@ -1,4 +1,4 @@
-module agent-security
+module github.com/optimm/Purrmit
 
 go 1.24
 

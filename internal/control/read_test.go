@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/github"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/github"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 func enableHumanReads(t *testing.T, s *Service) context.CancelFunc {

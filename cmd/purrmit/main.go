@@ -11,12 +11,12 @@ import (
 	"syscall"
 	"time"
 
-	"agent-security/internal/agenthost"
-	"agent-security/internal/demo"
-	"agent-security/internal/ledger/sqlite"
-	"agent-security/internal/permissiondraft"
-	"agent-security/internal/vault"
-	"agent-security/internal/worker"
+	"github.com/optimm/Purrmit/internal/agenthost"
+	"github.com/optimm/Purrmit/internal/demo"
+	"github.com/optimm/Purrmit/internal/ledger/sqlite"
+	"github.com/optimm/Purrmit/internal/permissiondraft"
+	"github.com/optimm/Purrmit/internal/vault"
+	"github.com/optimm/Purrmit/internal/worker"
 )
 
 const version = "Purrmit v0.1.0-alpha.1"

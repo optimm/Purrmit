@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"agent-security/internal/vault"
+	"github.com/optimm/Purrmit/internal/vault"
 )
 
 const vaultUsage = `       purrmit vault add NAME --stdin

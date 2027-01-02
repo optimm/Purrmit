@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"agent-security/internal/agentprofile"
-	"agent-security/internal/vault"
+	"github.com/optimm/Purrmit/internal/agentprofile"
+	"github.com/optimm/Purrmit/internal/vault"
 )
 
 const (

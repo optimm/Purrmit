@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"agent-security/internal/vault"
+	"github.com/optimm/Purrmit/internal/vault"
 )
 
 type fakeVaultStore struct {

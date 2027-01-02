@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"agent-security/internal/broker"
-	"agent-security/internal/mcp"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/broker"
+	"github.com/optimm/Purrmit/internal/mcp"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 type runtimeBinding struct {

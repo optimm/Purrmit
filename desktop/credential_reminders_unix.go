@@ -13,7 +13,7 @@ import (
 	"slices"
 	"time"
 
-	"agent-security/internal/vault"
+	"github.com/optimm/Purrmit/internal/vault"
 	"golang.org/x/sys/unix"
 )
 

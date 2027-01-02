@@ -12,7 +12,7 @@ import (
 	"net"
 	"os"
 
-	"agent-security/internal/mcp"
+	"github.com/optimm/Purrmit/internal/mcp"
 	"golang.org/x/sys/unix"
 )
 

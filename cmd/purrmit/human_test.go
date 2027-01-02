@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/broker"
-	"agent-security/internal/control"
-	"agent-security/internal/launcher"
-	"agent-security/internal/ledger"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/broker"
+	"github.com/optimm/Purrmit/internal/control"
+	"github.com/optimm/Purrmit/internal/launcher"
+	"github.com/optimm/Purrmit/internal/ledger"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 func TestParseHuman(t *testing.T) {
@@ -203,8 +203,8 @@ func TestPrintPreview(t *testing.T) {
 		"coordinator | perform none | delegate github.pr.read, github.checks.list",
 		"check-reader (parent coordinator) | perform github.checks.list | delegate none",
 		"github.checks.list (v1) | name, status",
-		`agent-security --state '/tmp/user'\''s widget $HOME' plan approve 3 --digest `+digest,
-		`agent-security --state '/tmp/user'\''s widget $HOME' plan reject 3 --digest `+digest,
+		`purrmit --state '/tmp/user'\''s widget $HOME' plan approve 3 --digest `+digest,
+		`purrmit --state '/tmp/user'\''s widget $HOME' plan reject 3 --digest `+digest,
 	)
 }
 
@@ -231,8 +231,8 @@ func TestPrintRuntimePendingApproval(t *testing.T) {
 	assertContains(t, out.String(),
 		`Runtime "needs_approval"`, "Plan version 2 for acme/widget PR #42",
 		"+ role check-reader", "SHA-256 digest "+digest,
-		`agent-security --state '/tmp/runtime state' plan approve 2 --digest `+digest,
-		`agent-security --state '/tmp/runtime state' plan reject 2 --digest `+digest,
+		`purrmit --state '/tmp/runtime state' plan approve 2 --digest `+digest,
+		`purrmit --state '/tmp/runtime state' plan reject 2 --digest `+digest,
 	)
 	out.Reset()
 	response.Run.Preview = nil

@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 const (

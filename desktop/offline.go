@@ -8,9 +8,9 @@ import (
 	"syscall"
 	"time"
 
-	"agent-security/internal/control"
-	"agent-security/internal/plan"
-	"agent-security/internal/transport"
+	"github.com/optimm/Purrmit/internal/control"
+	"github.com/optimm/Purrmit/internal/plan"
+	"github.com/optimm/Purrmit/internal/transport"
 )
 
 const (

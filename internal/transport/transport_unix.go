@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"agent-security/internal/control"
+	"github.com/optimm/Purrmit/internal/control"
 	"golang.org/x/sys/unix"
 )
 

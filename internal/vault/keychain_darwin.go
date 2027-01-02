@@ -183,7 +183,7 @@ import "C"
 import (
 	"unsafe"
 
-	"agent-security/internal/keychainui"
+	"github.com/optimm/Purrmit/internal/keychainui"
 )
 
 func addKeychain(name string, secret []byte, kind entryKind) error {

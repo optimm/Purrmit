@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"agent-security/internal/broker"
-	"agent-security/internal/github"
-	"agent-security/internal/ledger"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/broker"
+	"github.com/optimm/Purrmit/internal/github"
+	"github.com/optimm/Purrmit/internal/ledger"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 func TestRuntimeBindingsEndOnCloseAndCancellation(t *testing.T) {

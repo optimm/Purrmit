@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/ledger"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/ledger"
+	"github.com/optimm/Purrmit/internal/plan"
 	"github.com/mattn/go-sqlite3"
 )
 

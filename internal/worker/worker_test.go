@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/mcp"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/mcp"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 func TestWorkerProtocol(t *testing.T) {

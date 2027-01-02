@@ -8,8 +8,8 @@ import (
 	"io"
 	"time"
 
-	"agent-security/internal/mcp"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/mcp"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 const jsonRPCVersion = "2.0"

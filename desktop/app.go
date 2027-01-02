@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"agent-security/internal/agenthost"
-	"agent-security/internal/control"
-	"agent-security/internal/transport"
+	"github.com/optimm/Purrmit/internal/agenthost"
+	"github.com/optimm/Purrmit/internal/control"
+	"github.com/optimm/Purrmit/internal/transport"
 )
 
 var (

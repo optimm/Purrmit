@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"agent-security/internal/vault"
+	"github.com/optimm/Purrmit/internal/vault"
 )
 
 const (

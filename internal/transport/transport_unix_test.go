@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/control"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/control"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 var rejectRequest = control.Request{Op: control.OpReject, Version: 7, Digest: "digest"}

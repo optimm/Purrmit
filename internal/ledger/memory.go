@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 // Store serializes authorization, reservation, and result release. References

@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"agent-security/internal/control"
-	"agent-security/internal/transport"
+	"github.com/optimm/Purrmit/internal/control"
+	"github.com/optimm/Purrmit/internal/transport"
 )
 
 const (

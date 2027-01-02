@@ -4,7 +4,7 @@ import (
 	"errors"
 	"unicode/utf8"
 
-	"agent-security/internal/vault"
+	"github.com/optimm/Purrmit/internal/vault"
 )
 
 var (

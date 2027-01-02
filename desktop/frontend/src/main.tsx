@@ -23,7 +23,7 @@ type Mutation = 'Preview' | 'Approve' | 'Reject' | 'Run' | 'Revoke' | 'CreatePro
 type Operation = { name: Mutation; id: string };
 type Workspace = { overview: Overview; managedOffline: boolean; app?: AppConfig };
 
-const externalBrokerCommand = 'go build -o ./bin/agent-security ./cmd/agent-security\n./bin/agent-security serve --repo acme/widget --pr 42';
+const externalBrokerCommand = 'CGO_ENABLED=1 go install github.com/optimm/Purrmit/cmd/purrmit@v0.1.0-alpha.1\npurrmit serve --repo acme/widget --pr 42';
 
 function WorkspaceSetup({starting, error, start, retry, secondary}: {
   starting: boolean; error: string; start: () => void; retry: () => void; secondary: boolean;
@@ -436,7 +436,7 @@ function App() {
             setupAvailable ? <WorkspaceSetup secondary={showFirstRun} starting={starting} error={setupError} start={() => void startOffline()} retry={() => void refresh(true)}/> :
             <Empty title="Broker disconnected">
               <p>{connectionError || 'The access desk could not load the broker.'}</p>
-              <p>From the repository root, start an offline broker in a terminal. Use the same state directory as the desktop.</p>
+              <p>Install Purrmit with Go and a C compiler, then start an offline broker in a terminal. Use the same state directory as the desktop.</p>
               <pre className="command"><code>{externalBrokerCommand}</code></pre>
               <button className="btn primary" onClick={() => void refresh(true)}>Retry connection</button>
             </Empty> : <>

@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"agent-security/internal/github"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/github"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 const maxCheckPages = 10

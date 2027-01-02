@@ -8,7 +8,7 @@ import (
 	"io"
 	"unicode/utf8"
 
-	"agent-security/internal/control"
+	"github.com/optimm/Purrmit/internal/control"
 )
 
 const (

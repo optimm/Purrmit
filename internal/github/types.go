@@ -1,6 +1,6 @@
 package github
 
-import "agent-security/internal/plan"
+import "github.com/optimm/Purrmit/internal/plan"
 
 type Request struct {
 	Action   string

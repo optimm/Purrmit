@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 func Run(role string, in io.Reader, out io.Writer) error {

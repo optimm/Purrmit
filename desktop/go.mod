@@ -1,9 +1,9 @@
-module agent-security/desktop
+module github.com/optimm/Purrmit/desktop
 
 go 1.26.0
 
 require (
-	agent-security v0.0.0
+	github.com/optimm/Purrmit v0.0.0
 	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/wailsapp/wails/v2 v2.17.5
 	golang.org/x/sys v0.48.0
@@ -40,4 +40,4 @@ require (
 	golang.org/x/text v0.42.0 // indirect
 )
 
-replace agent-security => ..
+replace github.com/optimm/Purrmit => ..

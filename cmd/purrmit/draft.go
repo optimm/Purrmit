@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	"agent-security/internal/permissiondraft"
+	"github.com/optimm/Purrmit/internal/permissiondraft"
 )
 
 const agentDraftUsage = `Usage: purrmit agent draft [--interpret] [--json]

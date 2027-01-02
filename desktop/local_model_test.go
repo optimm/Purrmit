@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/desktop/internal/localmodel"
+	"github.com/optimm/Purrmit/desktop/internal/localmodel"
 )
 
 func TestLocalModelDownloadRequiresConfirmation(t *testing.T) {

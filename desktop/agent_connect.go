@@ -6,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"agent-security/desktop/internal/mcpconfig"
-	"agent-security/internal/agentprofile"
+	"github.com/optimm/Purrmit/desktop/internal/mcpconfig"
+	"github.com/optimm/Purrmit/internal/agentprofile"
 )
 
 var (

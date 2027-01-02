@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"agent-security/internal/control"
+	"github.com/optimm/Purrmit/internal/control"
 )
 
 func TestDesktopState(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/permissiondraft"
+	"github.com/optimm/Purrmit/internal/permissiondraft"
 )
 
 const completeDraftRequest = "Let Codex list OpenAI models for 5 minutes with 3 attempts."

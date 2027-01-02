@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"slices"
 
-	"agent-security/internal/broker"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/broker"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 // EnableHumanReads binds direct reads to the service lifetime.

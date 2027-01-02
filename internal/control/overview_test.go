@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/broker"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/broker"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 func snapshot(t *testing.T, s *Service) *Overview {

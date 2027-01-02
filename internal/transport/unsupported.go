@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"agent-security/internal/control"
+	"github.com/optimm/Purrmit/internal/control"
 )
 
 var errUnsupported = errors.New("control sockets require OS peer authentication on Darwin or Linux")

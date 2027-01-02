@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"agent-security/internal/broker"
-	"agent-security/internal/ledger"
-	"agent-security/internal/ledger/sqlite"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/broker"
+	"github.com/optimm/Purrmit/internal/ledger"
+	"github.com/optimm/Purrmit/internal/ledger/sqlite"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 func (s *Service) grantPath(version int) string {

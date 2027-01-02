@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"agent-security/internal/agentprofile"
-	"agent-security/internal/credentialpolicy"
+	"github.com/optimm/Purrmit/internal/agentprofile"
+	"github.com/optimm/Purrmit/internal/credentialpolicy"
 )
 
 func TestDesktopAgentExecutable(t *testing.T) {

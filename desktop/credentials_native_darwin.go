@@ -11,7 +11,7 @@ import "C"
 import (
 	"unsafe"
 
-	"agent-security/internal/vault"
+	"github.com/optimm/Purrmit/internal/vault"
 )
 
 func promptCredentialSecret(name string) ([]byte, error) {

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"agent-security/internal/agentactivity"
-	"agent-security/internal/agentprofile"
-	"agent-security/internal/credentialpolicy"
-	"agent-security/internal/mcp"
-	"agent-security/internal/vault"
+	"github.com/optimm/Purrmit/internal/agentactivity"
+	"github.com/optimm/Purrmit/internal/agentprofile"
+	"github.com/optimm/Purrmit/internal/credentialpolicy"
+	"github.com/optimm/Purrmit/internal/mcp"
+	"github.com/optimm/Purrmit/internal/vault"
 )
 
 type agentGrant struct {

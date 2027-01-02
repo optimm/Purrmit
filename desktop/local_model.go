@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"agent-security/desktop/internal/localmodel"
+	"github.com/optimm/Purrmit/desktop/internal/localmodel"
 )
 
 // ModelStatus describes the app-managed permission assistant.

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/agentactivity"
-	"agent-security/internal/agentprofile"
-	"agent-security/internal/credentialpolicy"
+	"github.com/optimm/Purrmit/internal/agentactivity"
+	"github.com/optimm/Purrmit/internal/agentprofile"
+	"github.com/optimm/Purrmit/internal/credentialpolicy"
 )
 
 func noCredentialPolicy(string) (*credentialpolicy.Policy, error) { return nil, nil }

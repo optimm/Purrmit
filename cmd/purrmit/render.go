@@ -9,10 +9,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"agent-security/internal/control"
-	"agent-security/internal/github"
-	"agent-security/internal/ledger"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/control"
+	"github.com/optimm/Purrmit/internal/github"
+	"github.com/optimm/Purrmit/internal/ledger"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 func printResponse(out io.Writer, stateArg string, request control.Request, response control.Response) error {
@@ -79,7 +79,7 @@ func printResponse(out io.Writer, stateArg string, request control.Request, resp
 }
 
 func formatDecisionCommands(output *strings.Builder, stateArg string, preview plan.Preview) {
-	command := "agent-security"
+	command := "purrmit"
 	if stateArg != "" {
 		if !utf8.ValidString(stateArg) || strings.ContainsFunc(stateArg, func(r rune) bool { return !unicode.IsPrint(r) }) {
 			fmt.Fprintln(output, "\nAfter review, use plan approve or plan reject with the same --state argument and the version and digest above.")

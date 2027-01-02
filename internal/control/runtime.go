@@ -7,12 +7,12 @@ import (
 	"slices"
 	"time"
 
-	"agent-security/internal/broker"
-	"agent-security/internal/github"
-	"agent-security/internal/ledger"
-	"agent-security/internal/ledger/sqlite"
-	"agent-security/internal/mcp"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/broker"
+	"github.com/optimm/Purrmit/internal/github"
+	"github.com/optimm/Purrmit/internal/ledger"
+	"github.com/optimm/Purrmit/internal/ledger/sqlite"
+	"github.com/optimm/Purrmit/internal/mcp"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 const (

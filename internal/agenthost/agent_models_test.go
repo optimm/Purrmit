@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/agentactivity"
+	"github.com/optimm/Purrmit/internal/agentactivity"
 )
 
 const modelHandshake = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 const profileLimit = 16

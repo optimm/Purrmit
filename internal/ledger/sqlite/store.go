@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"agent-security/internal/ledger"
+	"github.com/optimm/Purrmit/internal/ledger"
 	_ "github.com/mattn/go-sqlite3"
 )
 

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"agent-security/internal/control"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/control"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 func defaultTestApp(t *testing.T) *App {

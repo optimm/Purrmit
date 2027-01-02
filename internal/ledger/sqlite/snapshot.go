@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"agent-security/internal/ledger"
-	"agent-security/internal/plan"
+	"github.com/optimm/Purrmit/internal/ledger"
+	"github.com/optimm/Purrmit/internal/plan"
 )
 
 // The SQLite transaction commits one complete snapshot of the pilot's root.
