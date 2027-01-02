@@ -19,18 +19,21 @@ import (
 	"agent-security/internal/worker"
 )
 
-const usage = `Usage: agent-security demo
-       agent-security demo --db PATH
-       agent-security [--state DIR] serve --repo OWNER/REPO --pr NUMBER
+const version = "Purrmit v0.1.0-alpha.1"
+
+const usage = `Usage: purrmit --version
+       purrmit demo
+       purrmit demo --db PATH
+       purrmit [--state DIR] serve --repo OWNER/REPO --pr NUMBER
          [--runtime-image sha256:IMAGE_ID --docker-socket /PATH]
          [--github-app-id ID --github-installation-id ID --github-repository-id ID]
-       agent-security [--state DIR] plan preview --repo OWNER/REPO --pr NUMBER --duration DURATION --cap COUNT [--checks] [--human-only]
-       agent-security [--state DIR] plan approve VERSION --digest SHA256
-       agent-security [--state DIR] plan reject VERSION --digest SHA256
-       agent-security [--state DIR] grant run GRANT_ID
-       agent-security [--state DIR] grant read GRANT_ID
-       agent-security [--state DIR] grant revoke GRANT_ID
-       agent-security [--state DIR] receipt show GRANT_ID
+       purrmit [--state DIR] plan preview --repo OWNER/REPO --pr NUMBER --duration DURATION --cap COUNT [--checks] [--human-only]
+       purrmit [--state DIR] plan approve VERSION --digest SHA256
+       purrmit [--state DIR] plan reject VERSION --digest SHA256
+       purrmit [--state DIR] grant run GRANT_ID
+       purrmit [--state DIR] grant read GRANT_ID
+       purrmit [--state DIR] grant revoke GRANT_ID
+       purrmit [--state DIR] receipt show GRANT_ID
 ` + vaultUsage + `
        purrmit agent models NAME --cap N --duration D
        purrmit agent profile NAME
@@ -97,6 +100,12 @@ func runContext(ctx context.Context, args []string, out io.Writer) error {
 			return fmt.Errorf("unexpected arguments %q", args)
 		}
 		_, err := io.WriteString(out, usage)
+		return err
+	case "version", "--version":
+		if len(args) != 1 {
+			return fmt.Errorf("unexpected arguments %q", args)
+		}
+		_, err := fmt.Fprintln(out, version)
 		return err
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
