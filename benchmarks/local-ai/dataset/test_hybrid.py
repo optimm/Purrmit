@@ -1,5 +1,5 @@
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,6 +16,30 @@ ENROLLMENT = [{field: FACTS[field] for field in ("agent", "alias", "action")}]
 
 
 class HybridTests(unittest.TestCase):
+    def test_opt_in_evidence_uses_original_character_offsets(self):
+        prompt = "🔒 İntake\n" + PROMPT
+        raw = json.dumps(FACTS)
+        default = assess(prompt, raw)
+        self.assertNotIn("evidence_spans", default)
+        result = assess(prompt, raw, include_evidence=True)
+        spans = result.pop("evidence_spans")
+        self.assertEqual(result, default)
+        self.assertEqual({field: [prompt[start:end] for start, end in offsets] for field, offsets in spans.items()}, {
+            "agent": ["Codex CLI"], "alias": ["models-key"], "action": ["list only the OpenAI model IDs"],
+            "attempts": ["two attempts"], "minutes": ["five minutes"],
+        })
+        for offsets in spans.values():
+            self.assertTrue(all(0 <= start < end <= len(prompt) for start, end in offsets))
+
+    def test_conflicts_mismatches_and_absent_candidates_have_no_evidence(self):
+        prompt = PROMPT.replace("two attempts", "two or four attempts")
+        result = assess(prompt, json.dumps(dict(FACTS, alias=None, minutes=6)), include_evidence=True)
+        self.assertEqual(set(result["questions"]), {"alias", "attempts", "minutes"})
+        self.assertEqual({field for field, spans in result["evidence_spans"].items() if spans}, {"agent", "action"})
+        malformed = assess(prompt, "{}", include_evidence=True)
+        self.assertEqual(malformed["status"], "retry_extraction")
+        self.assertEqual(malformed["evidence_spans"], {field: [] for field in FACTS})
+
     def test_advisory_preserves_bounded_paraphrase_candidates_for_confirmation(self):
         prompt = PROMPT.replace("list only the OpenAI model IDs", "compile OpenAI's model catalog identifiers")
         raw = json.dumps(FACTS)
@@ -66,9 +90,11 @@ class HybridTests(unittest.TestCase):
     def test_advisory_requires_complete_explicit_and_enrolled_corrections(self):
         raw = json.dumps(dict(FACTS, agent=None, minutes=7))
         confirmed = dict(FACTS, attempts=1, minutes=15)
-        result = assess_advisory(PROMPT, raw, enrollment=ENROLLMENT, choices=confirmed)
+        result = assess_advisory(PROMPT, raw, enrollment=ENROLLMENT, choices=confirmed, include_evidence=True)
         self.assertEqual(result["status"], "human_review")
         self.assertEqual(result["selected_facts"], confirmed)
+        for field in ("agent", "minutes"):
+            self.assertEqual(result["evidence_spans"][field], [])
         for enrollment, choices, issues in (
             (None, confirmed, ["enrollment_required"]),
             (ENROLLMENT, {"minutes": 2}, ["agent", "alias", "action", "attempts"]),
@@ -141,7 +167,9 @@ class HybridTests(unittest.TestCase):
             json.dumps(dict(FACTS, attempts=True)), json.dumps(dict(FACTS, minutes=5.0)),
             json.dumps(dict(FACTS, extra=None)), serialized.replace('"minutes": 5', '"minutes": NaN'),
         ):
-            with self.subTest(raw=raw), patch("hybrid.verify_scope") as scope, patch("hybrid.verify_budgets") as budgets:
+            with self.subTest(raw=raw), patch("hybrid.verify_scope_evidence") as scope, patch(
+                "hybrid.verify_budget_evidence",
+            ) as budgets:
                 result = assess(PROMPT, raw)
                 self.assertEqual(result["status"], "retry_extraction")
                 self.assertEqual(result["verified_facts"], dict.fromkeys(FACTS))
@@ -152,13 +180,16 @@ class HybridTests(unittest.TestCase):
     def test_verified_budget_outside_review_limits_is_kept_and_questioned(self):
         prompt = PROMPT.replace("two attempts", "eleven attempts").replace("five minutes", "sixteen minutes")
         facts = dict(FACTS, attempts=11, minutes=16)
-        result = assess(prompt, json.dumps(facts))
+        result = assess(prompt, json.dumps(facts), include_evidence=True)
         self.assertEqual(result["status"], "needs_clarification")
         self.assertEqual(result["verified_facts"], facts)
         self.assertEqual(result["limit_violations"], {
             "attempts": {"minimum": 1, "maximum": 10}, "minutes": {"minimum": 1, "maximum": 15},
         })
         self.assertEqual(set(result["questions"]), {"attempts", "minutes"})
+        for field, expected in (("attempts", "eleven attempts"), ("minutes", "sixteen minutes")):
+            start, end = result["evidence_spans"][field][0]
+            self.assertEqual(prompt[start:end], expected)
 
     def test_explicit_limits_allow_human_review_and_only_human_review(self):
         for attempts, minutes in ((1, 1), (10, 15)):
@@ -174,9 +205,16 @@ class HybridTests(unittest.TestCase):
             path = Path(tmp) / "completion.json"
             path.write_text(json.dumps(FACTS), encoding="utf-8")
             offline = StringIO()
-            with patch("sys.stdin", StringIO(PROMPT)), patch("hybrid.complete") as completion, redirect_stdout(offline):
-                main(["check", "--raw-output", str(path)])
-            self.assertEqual(json.loads(offline.getvalue())["status"], "human_review")
+            prompt = "🔒 İntake\r\n" + PROMPT
+            with TextIOWrapper(BytesIO(prompt.encode("utf-8")), encoding="utf-8") as stdin:
+                with patch("sys.stdin", stdin), patch("hybrid.complete") as completion, redirect_stdout(offline):
+                    main(["check", "--raw-output", str(path), "--evidence"])
+            result = json.loads(offline.getvalue())
+            self.assertEqual(result["status"], "human_review")
+            self.assertEqual(set(result["evidence_spans"]), set(FACTS))
+            self.assertTrue(all(isinstance(span, list) for spans in result["evidence_spans"].values() for span in spans))
+            start, end = result["evidence_spans"]["agent"][0]
+            self.assertEqual(prompt[start:end], "Codex CLI")
             completion.assert_not_called()
 
         for reason, status in (("stop", "human_review"), ("length", "retry_extraction")):

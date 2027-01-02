@@ -1,6 +1,6 @@
 # Hybrid extraction and clarification
 
-The model proposes the five existing extraction fields. Deterministic verifiers compare each non-null candidate against the original request. Missing, ambiguous, unsupported, or mismatching candidates become `null`. The check preserves verified integer budgets before applying the review limits of 1–10 attempts and 1–15 whole minutes.
+The model proposes the five existing extraction fields. Deterministic verifiers require explicit source evidence for each non-null candidate. Missing, ambiguous, unsupported, or mismatching candidates become `null`. Budget evidence must describe the requested grant. Conflicting limits require clarification, and historical limits or unrelated timings do not establish a new grant. The check preserves verified integer budgets before applying the review limits of 1–10 attempts and 1–15 whole minutes.
 
 - `needs_clarification` lists questions for missing evidence or a budget outside the review limits. Update those fields in the full request and run the check again.
 - `retry_extraction` means the response was unusable. Retry the same request with a fresh extraction.
@@ -17,6 +17,8 @@ request='Allow Codex CLI to list only the OpenAI model IDs using credential alia
 printf '%s\n' '{"agent":"codex","alias":"models-key","action":"list_model_ids","attempts":2,"minutes":5}' > candidate.json
 printf '%s' "$request" | python3 -B benchmarks/local-ai/dataset/hybrid.py check --raw-output candidate.json
 ```
+
+Add `--evidence` to include an `evidence_spans` object keyed by the five fields. Each span is a zero-based `[start, end)` pair in Unicode code points in the exact stdin request. A field can cite multiple spans, such as the method, URL and output requirement for an HTTP action. Fields without verified evidence have empty lists. The report contains offsets without source excerpts. The Python API exposes the same option through `assess(prompt, raw_output, include_evidence=True)`.
 
 With the desired extraction model already served by llama.cpp, pass an explicit port to ask the model for a candidate using the existing extraction chat template. The client uses `127.0.0.1`.
 
@@ -36,6 +38,8 @@ Add `--advisory` to see each field with a status, a value when one can be displa
 | `invalid_or_out_of_policy` | The candidate fails the allowed form, review limits, or configured enrollment. The question asks for a replacement. |
 
 Runner candidates require the matching named runner in the request. Alias candidates require both a caller-supplied enrollment and a matching token in the request. Action names come from the three benchmark action codes, and any displayed budgets are whole integers within the review limits. A provisional value can be wrong even when it meets these bounds. The requester should confirm or correct all five fields.
+
+With both `--advisory` and `--evidence`, offsets refer to the previewed values with `evidence_supported` status. The explicit choices are recorded separately in `selected_facts`.
 
 Use a trusted enrollment file listing the allowed runner, alias and action combinations. For example, this request may yield a provisional action because of the phrasing.
 

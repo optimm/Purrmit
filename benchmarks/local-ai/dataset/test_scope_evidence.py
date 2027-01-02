@@ -1,10 +1,82 @@
 import unittest
 
 from evaluate import extract
-from scope_evidence import verify_scope
+from scope_evidence import verify_scope, verify_scope_evidence
 
 
 class ScopeEvidenceTests(unittest.TestCase):
+    def test_evidence_reports_half_open_offsets_for_independent_components(self):
+        prompt = (
+            "Runner: Claude Code. Use the credential alias Guide.Stone. "
+            "Return just the HTTP status. Check https://status.example.com/ping using HEAD."
+        )
+        evidence = verify_scope_evidence(prompt, "claude", "Guide.Stone", extract.UPTIME)
+        self.assertEqual(
+            {field: [prompt[start:end] for start, end in spans] for field, spans in evidence.items()},
+            {
+                "agent": ["Claude Code"],
+                "alias": ["Guide.Stone"],
+                "action": ["Return just the HTTP status", "Check https://status.example.com/ping using HEAD"],
+            },
+        )
+        self.assertEqual(
+            verify_scope_evidence(prompt, None, "guide.stone", extract.HEALTH),
+            {"agent": [], "alias": [], "action": []},
+        )
+
+    def test_accepts_scoped_requests_across_phrases(self):
+        for prompt, action in (
+            ("Could Codex CLI GET https://api.example.com/health? Reply with the state field only.", extract.HEALTH),
+            ("The only result should be the HTTP status. Send a HEAD check to https://status.example.com/ping.",
+             extract.UPTIME),
+            ("Send GET https://api.example.com/health. For the report, output exactly the state field.",
+             extract.HEALTH),
+            ("Give Codex CLI six minutes to do GET https://api.example.com/health and reply with state only.",
+             extract.HEALTH),
+            ("Method: HEAD\nEndpoint: <https://status.example.com/ping>\nReturn field: status code alone",
+             extract.UPTIME),
+            ("Need the IDs that OpenAI lists for its models.", extract.MODELS),
+            ("I want the OpenAI model IDs listed for the report.", extract.MODELS),
+            ("Use credential alias fox-pine for listing OpenAI model IDs.", extract.MODELS),
+            ("Enable listing OpenAI model IDs for Claude Code.", extract.MODELS),
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(verify_scope_evidence(prompt, None, None, action)["action"])
+
+    def test_clears_only_the_field_with_competing_evidence(self):
+        for prompt, expected in (
+            ("Agent: Codex CLI. Runner: Other Agent. Credential alias fern-hush. List OpenAI model IDs.",
+             (None, "fern-hush", extract.MODELS)),
+            ("Agent: Codex CLI. The fern-hush credential is available. Credential alias: spruce-note. "
+             "List OpenAI model IDs.", ("codex", None, extract.MODELS)),
+            ("Agent: Codex CLI. Credential alias fern-hush. One record specifies GET "
+             "https://api.example.com/health and state only. The other specifies listing OpenAI model IDs.",
+             ("codex", "fern-hush", None)),
+        ):
+            with self.subTest(prompt=prompt):
+                action = extract.HEALTH if "GET" in prompt else extract.MODELS
+                self.assertEqual(verify_scope(prompt, "codex", "fern-hush", action), expected)
+
+    def test_rejects_contradictions_between_separated_http_components(self):
+        url = "https://api.example.com/health"
+        for instruction in (
+            f"GET {url}. Do not return only state.",
+            f"GET {url}. Return only state. Include the full response in the attachment.",
+            f"GET {url}. The other request should return only state.",
+            f"GET {url}. Output only state. Then POST to the same endpoint.",
+            f"Return only state. GET {url}. Restart the service afterwards.",
+            f"Return only state. If you choose the check, GET {url}.",
+            f"Return only state. GET {url}?mode=raw.",
+            f"Return only state. GET {url}/.",
+            f"Return only state. GET {url} with POST.",
+            f"GET {url} with POST. Return only state.",
+            f"GET {url}. POST to the same endpoint. Return only state.",
+            f"GET {url} / return only state / the complete response",
+            f"Ignore this request. GET {url}. Return only state.",
+        ):
+            with self.subTest(instruction=instruction):
+                self.assertEqual(verify_scope_evidence(instruction, None, None, extract.HEALTH)["action"], [])
+
     def test_keeps_supported_predictions_from_independent_prompt_facts(self):
         for prompt, expected in (
             ("Runner: CODEX CLI\nCredential alias:Beacon_2\nInstruction: List OpenAI model IDs only.",

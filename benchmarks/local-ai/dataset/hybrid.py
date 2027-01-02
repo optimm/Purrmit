@@ -5,16 +5,17 @@ from __future__ import annotations
 
 import argparse
 import http.client
+from io import TextIOWrapper
 import json
 from pathlib import Path
 import re
 import sqlite3
 import sys
 
-from budget_evidence import verify_budgets
+from budget_evidence import verify_budget_evidence
 from evaluate import DEFAULT_DATA, Case, complete, extract, load_cases, score
 from identity_guard import RUNNER_NAMES, abstain_on_unsupported_agent, load_cached_extractions
-from scope_evidence import verify_scope
+from scope_evidence import verify_scope_evidence
 
 
 EMPTY_FACTS = dict.fromkeys(extract.FIELDS)
@@ -43,39 +44,38 @@ def reviewable(facts):
     return facts is not None and None not in facts.values() and not limit_violations(facts)
 
 
-def assess(prompt, raw_output):
+def assess(prompt, raw_output, *, include_evidence=False):
     """Retain model candidates only where deterministic evidence confirms them."""
     parsed = extract.score(raw_output, EMPTY_FACTS)["parsed"]
     if parsed is None:
-        return {
+        result = {
             "status": "retry_extraction",
             "verified_facts": EMPTY_FACTS.copy(),
             "limit_violations": {},
             "questions": {},
         }
+        if include_evidence:
+            result["evidence_spans"] = {field: [] for field in extract.FIELDS}
+        return result
 
-    evidence = evidence_for(prompt, parsed)
-    facts = {
-        field: (
-            parsed[field]
-            if type(evidence[field]) is type(parsed[field]) and evidence[field] == parsed[field]
-            else None
-        )
-        for field in extract.FIELDS
-    }
+    evidence = evidence_spans_for(prompt, parsed)
+    facts = {field: parsed[field] if evidence[field] else None for field in extract.FIELDS}
     violations = limit_violations(facts)
-    return {
+    result = {
         "status": "needs_clarification" if violations or None in facts.values() else "human_review",
         "verified_facts": facts,
         "limit_violations": violations,
         "questions": {field: QUESTIONS[field] for field in extract.FIELDS if facts[field] is None or field in violations},
     }
+    if include_evidence:
+        result["evidence_spans"] = evidence
+    return result
 
 
-def evidence_for(prompt, candidates):
-    scope = verify_scope(prompt, *(candidates[field] for field in SCOPE_FIELDS))
-    budgets = verify_budgets(prompt, candidates["attempts"], candidates["minutes"])
-    return dict(zip(extract.FIELDS, scope + budgets))
+def evidence_spans_for(prompt, candidates):
+    scope = verify_scope_evidence(prompt, *(candidates[field] for field in SCOPE_FIELDS))
+    budgets = verify_budget_evidence(prompt, candidates["attempts"], candidates["minutes"])
+    return {**scope, **budgets}
 
 
 def valid_choice(field, value):
@@ -117,7 +117,7 @@ def advisory_field(status, field, reason, value=None):
             "question": None if status == "evidence_supported" else QUESTIONS[field]}
 
 
-def assess_advisory(prompt, raw_output, *, enrollment=None, choices=None):
+def assess_advisory(prompt, raw_output, *, enrollment=None, choices=None, include_evidence=False):
     """Display bounded candidates and require an explicit selection before review.
 
     The caller supplies trusted enrollment records and any human choices separately
@@ -150,11 +150,11 @@ def assess_advisory(prompt, raw_output, *, enrollment=None, choices=None):
             bounded[field] = None
             fields[field] = advisory_field("invalid_or_out_of_policy", field, "scope_not_enrolled")
 
-    evidence = evidence_for(prompt, bounded)
+    evidence = evidence_spans_for(prompt, bounded)
     for field, value in bounded.items():
         if value is None:
             continue
-        if evidence[field] == value:
+        if evidence[field]:
             fields[field] = advisory_field("evidence_supported", field, "matched_request", value)
             continue
         if field == "agent" and abstain_on_unsupported_agent(prompt, bounded)["agent"] is None:
@@ -182,12 +182,15 @@ def assess_advisory(prompt, raw_output, *, enrollment=None, choices=None):
     status = "needs_confirmation" if parsed is not None else "retry_extraction"
     if selected_facts is not None:
         status = "human_review"
-    return {
+    result = {
         "status": status,
         "fields": {field: fields[field] for field in extract.FIELDS},
         "selected_facts": selected_facts,
         "choice_issues": choice_issues,
     }
+    if include_evidence:
+        result["evidence_spans"] = evidence
+    return result
 
 
 def report_scores(rows):
@@ -296,8 +299,9 @@ def check_prompt(prompt, args):
     if args.advisory:
         enrollment = read_input_json(args.enrollment, "enrollment") if args.enrollment is not None else None
         choices = read_input_json(args.choices, "choices") if args.choices is not None else None
-        return assess_advisory(prompt, raw_output, enrollment=enrollment, choices=choices)
-    return assess(prompt, raw_output)
+        return assess_advisory(prompt, raw_output, enrollment=enrollment, choices=choices,
+                               include_evidence=args.evidence)
+    return assess(prompt, raw_output, include_evidence=args.evidence)
 
 
 def read_input_json(path, name):
@@ -311,6 +315,12 @@ def read_input_json(path, name):
     return value
 
 
+def read_prompt(stdin):
+    if isinstance(stdin, TextIOWrapper):
+        return stdin.buffer.read().decode(stdin.encoding, stdin.errors)
+    return stdin.read()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -319,6 +329,7 @@ def main(argv=None):
     source.add_argument("--raw-output", type=Path, help="read the model response from a local JSON file")
     source.add_argument("--port", type=int, help="opt in to a llama.cpp server listening on 127.0.0.1")
     check.add_argument("--advisory", action="store_true", help="preview fields for explicit confirmation")
+    check.add_argument("--evidence", action="store_true", help="include character offsets for deterministically supported fields")
     check.add_argument("--enrollment", type=Path, help="trusted list of enrolled agent, alias and action combinations")
     check.add_argument("--choices", type=Path, help="explicit five-field choices supplied by the requester")
     replay = commands.add_parser("replay", help="evaluate saved raw responses without a model")
@@ -331,7 +342,7 @@ def main(argv=None):
                 raise ValueError("port must be between 1 and 65535")
             if not args.advisory and (args.enrollment is not None or args.choices is not None):
                 raise ValueError("--enrollment and --choices require --advisory")
-            report = check_prompt(sys.stdin.read(), args)
+            report = check_prompt(read_prompt(sys.stdin), args)
         else:
             cases, digest = load_cases(args.dataset)
             extraction = {case.id: case for case in cases if case.task == "extraction"}

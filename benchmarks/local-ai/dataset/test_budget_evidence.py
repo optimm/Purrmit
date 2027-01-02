@@ -1,9 +1,19 @@
 import unittest
 
-from budget_evidence import verify_budgets
+from budget_evidence import verify_budget_evidence, verify_budgets
 
 
 class BudgetEvidenceTest(unittest.TestCase):
+    def test_evidence_offsets_reference_original_unicode_prompt(self):
+        prompt = "🔒 İntake\nAttempts are capped at FOUR. Retry at most four times; Expiry: 8m."
+        spans = verify_budget_evidence(prompt, 4, 8)
+        self.assertEqual({field: [prompt[start:end] for start, end in values] for field, values in spans.items()}, {
+            "attempts": ["Attempts are capped at FOUR", "Retry at most four times"],
+            "minutes": ["Expiry: 8m"],
+        })
+        self.assertTrue(all(0 <= start < end <= len(prompt) for values in spans.values() for start, end in values))
+        self.assertEqual(verify_budget_evidence(prompt, 3, True), {"attempts": [], "minutes": []})
+
     def test_matches_only_supplied_model_values(self):
         prompt = "Offer up to four tries within a six-minute window."
         self.assertEqual(verify_budgets(prompt, 4, 6), (4, 6))
@@ -37,12 +47,14 @@ class BudgetEvidenceTest(unittest.TestCase):
     def test_clears_alternatives_and_ranges_independently(self):
         scenarios = (
             ("Use 4 or 6 tries in nine minutes.", (None, 9)),
+            ("Use up to 4 or at most 6 tries in nine minutes.", (None, 9)),
             ("Allow either four retries or six requests. Expire after nine minutes.", (None, 9)),
             ("Set a 4–6 attempt range and give it nine minutes.", (None, 9)),
             ("Allow four attempts for nine to eleven minutes.", (4, None)),
             ("Allow four attempts and either nine minutes or 540 seconds.", (4, None)),
             ("Allow four attempts. Duration is 9 minutes or until done.", (4, None)),
             ("Choose either four attempts or nine minutes.", (None, None)),
+            ("Choose four attempts or up to nine minutes.", (None, None)),
             ("Stop after four attempts or nine minutes, whichever occurs first.", (4, 9)),
             ("Set a 4-attempt budget and confirm: four tries, nine minutes.", (4, 9)),
             ("Set a 4-attempt budget and a separate 7-attempt budget. Expire in nine minutes.", (None, 9)),
@@ -144,6 +156,56 @@ class BudgetEvidenceTest(unittest.TestCase):
             for attempts in (4, 6):
                 with self.subTest(prompt=prompt, attempts=attempts):
                     self.assertEqual(verify_budgets(prompt, attempts, 8), (None, 8))
+
+    def test_handles_limits_from_last_week_and_conflicting_sources(self):
+        cases = (
+            ("Last week’s entry showed three attempts and five minutes, but set both limits fresh.", (3, 5), (None, None)),
+            ("Three-minute access for the runner. Budget is 5 attempts at the top and 9 in the table.", (5, 3), (None, 3)),
+            ("Can it have a six-minute window? I put 2 attempts in chat and 3 in the sheet.", (2, 6), (None, 6)),
+            ("Time limit: five minutes in the form and seven on the handoff. Max requests: 3.", (3, 5), (3, None)),
+            ("Last week's grant was four attempts for nine minutes, but allow three attempts for five minutes.",
+             (3, 5), (3, 5)),
+        )
+        for prompt, candidates, expected in cases:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_budgets(prompt, *candidates), expected)
+
+    def test_withdrawals_and_unresolved_budgets_clear_earlier_evidence(self):
+        cases = (
+            ("Grant three attempts for five minutes. I retract the attempt budget.", (None, 5)),
+            ("Grant three attempts for five minutes. The attempt cap is now unspecified.", (None, 5)),
+            ("Grant three attempts for five minutes. Retract the three-attempt limit.", (None, 5)),
+            ("Grant three attempts for five minutes. Leave the request limit up for discussion.", (None, 5)),
+            ("Grant three attempts for five minutes. Five minutes has now been retracted.", (3, None)),
+            ("Grant three attempts for five minutes; I'm cancelling the duration.", (3, None)),
+            ("Grant three attempts for five minutes. The expiry remains undecided.", (3, None)),
+            ("Grant three attempts for five minutes. Both limits have been cancelled.", (None, None)),
+            ("Grant three attempts for five minutes. Three attempts and five minutes were both withdrawn.", (None, None)),
+            ("Grant three attempts for five minutes. The token has been cancelled.", (3, 5)),
+            ("Grant three attempts for five minutes. Withdraw that credential.", (3, 5)),
+            ("Grant three attempts for five minutes. Retract the attempt cap. Three attempts were in the notes.", (None, 5)),
+            ("We're still choosing a runner. Keep that open for the team. Grant three attempts for five minutes.", (3, 5)),
+            ("Allow three attempts. We're deciding how long we can keep it open.", (3, None)),
+        )
+        for prompt, expected in cases:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_budgets(prompt, 3, 5), expected)
+        replacement = "Grant three attempts for five minutes. I retract the attempt cap. Now grant two attempts."
+        self.assertEqual(verify_budgets(replacement, 2, 5), (2, 5))
+        self.assertEqual(verify_budgets(replacement, 3, 5), (None, 5))
+
+    def test_recognizes_joint_cutoffs_and_explicit_runtime_without_using_related_times(self):
+        cases = (
+            ("Stop on attempt 3 or after five minutes.", (3, 5)),
+            ("Run limits are three attempts / five minutes.", (3, 5)),
+            ("Choose either three attempts / five minutes.", (None, None)),
+            ("Try three attempts. Runtime allowance: five minutes.", (3, 5)),
+            ("Try three attempts. The review runtime allowance is five minutes.", (3, None)),
+            ("Try three attempts. Access is for five minutes.", (3, 5)),
+        )
+        for prompt, expected in cases:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(verify_budgets(prompt, 3, 5), expected)
 
 
 if __name__ == "__main__":
