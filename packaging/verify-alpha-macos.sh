@@ -67,22 +67,23 @@ for signed in "$cli" "$app"; do
     printf '%s\n' "$signature" | grep -Fxq 'Signature=adhoc' || fail "Expected an ad-hoc signature: $signed"
 done
 
-isolated_demo() (
+isolated_cli() (
     cd "$work/cwd"
     env -i PATH=/usr/bin:/bin HOME="$work/home" CFFIXED_USER_HOME="$work/home" \
         XDG_CONFIG_HOME="$work/home/config" XDG_DATA_HOME="$work/home/data" \
         XDG_STATE_HOME="$work/home/state" XDG_CACHE_HOME="$work/home/cache" \
-        TMPDIR="$work/tmp/" "$cli" demo "$@"
+        TMPDIR="$work/tmp/" "$cli" "$@"
 )
 
-isolated_demo > "$work/demo.txt"
+[ "$(isolated_cli --version)" = "Purrmit $version" ] || fail "Incorrect CLI version."
+isolated_cli demo > "$work/demo.txt"
 grep -q '^Receipt for ' "$work/demo.txt" || fail "The offline demo did not produce a receipt."
 grep -Fq 'denied (root grant revoked)' "$work/demo.txt" || fail "The demo did not exercise revocation."
 grep -Fxq 'Shared usage 3 of 6 upstream requests' "$work/demo.txt" || fail "Unexpected demo request usage."
-isolated_demo --db "$work/demo.sqlite" > "$work/persistent-demo.txt"
+isolated_cli demo --db "$work/demo.sqlite" > "$work/persistent-demo.txt"
 [ -s "$work/demo.sqlite" ] || fail "The demo did not write its SQLite ledger."
 cmp "$work/demo.txt" "$work/persistent-demo.txt"
 [ -z "$(find "$work/home" "$work/cwd" "$work/tmp" -mindepth 1 -print)" ] \
     || fail "The offline demo wrote to its isolated profile or working directory."
 
-echo "Verified SHA-256, app and CLI signatures, arm64 deployment targets, and offline CLI demos."
+echo "Verified SHA-256, app and CLI signatures, arm64 deployment targets, CLI version, and offline demos."

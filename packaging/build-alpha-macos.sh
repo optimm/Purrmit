@@ -48,6 +48,9 @@ tar -xf "$work/source.tar" -C "$source"
 export GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 GOWORK=off
 export GOMAXPROCS=2 GOFLAGS='-p=2 -buildvcs=false -mod=readonly'
 export MACOSX_DEPLOYMENT_TARGET="$minimum_macos"
+# Put the deployment target in the flags so cgo caches it with compiled objects.
+export CGO_CFLAGS="-O2 -g -mmacosx-version-min=$minimum_macos"
+export CGO_CXXFLAGS="$CGO_CFLAGS" CGO_LDFLAGS="$CGO_CFLAGS"
 
 echo "Building $release from $commit."
 (
