@@ -1,0 +1,251 @@
+name: Release alpha
+
+'on':
+  push:
+    tags: [v0.1.0-alpha.1]
+  workflow_dispatch:
+    inputs:
+      keep-draft:
+        description: Keep the GitHub prerelease in draft and skip publishing the image
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: purrmit-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: v0.1.0-alpha.1
+  DESKTOP_ZIP: Purrmit-v0.1.0-alpha.1-macos-arm64.zip
+  IMAGE_REPOSITORY: ghcr.io/optimm/purrmit
+
+jobs:
+  verify-ref:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require a run against the release tag
+        run: |
+          if [ "$GITHUB_REF" != "refs/tags/$RELEASE_TAG" ]; then
+            echo "::error::Select the $RELEASE_TAG tag when dispatching this workflow."
+            exit 1
+          fi
+
+  cli:
+    name: CLI archive (${{ matrix.os }}/${{ matrix.arch }})
+    needs: verify-ref
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            os: darwin
+            arch: arm64
+          - runner: macos-15-intel
+            os: darwin
+            arch: amd64
+          - runner: ubuntu-24.04
+            os: linux
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            os: linux
+            arch: arm64
+    env:
+      CGO_ENABLED: '1'
+      RELEASE_OS: ${{ matrix.os }}
+      RELEASE_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 ./...
+      - name: Build and verify the native CLI archive
+        run: ./packaging/release-cli.sh "${RELEASE_TAG#v}" "$RELEASE_OS" "$RELEASE_ARCH" "$RUNNER_TEMP/releases"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/releases/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  desktop:
+    name: Desktop ZIP (macOS arm64)
+    needs: verify-ref
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Test desktop bridge
+        working-directory: desktop
+        run: go test -count=1 ./...
+      - name: Test desktop frontend
+        working-directory: desktop/frontend
+        run: node --test tests/*.test.mjs
+      - name: Build and verify the macOS alpha ZIP
+        run: |
+          ./packaging/build-alpha-macos.sh "$RUNNER_TEMP/releases"
+          ./packaging/verify-alpha-macos.sh "$RUNNER_TEMP/releases/$DESKTOP_ZIP"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: desktop-darwin-arm64
+          path: |
+            ${{ runner.temp }}/releases/${{ env.DESKTOP_ZIP }}
+            ${{ runner.temp }}/releases/${{ env.DESKTOP_ZIP }}.sha256
+          if-no-files-found: error
+          overwrite: true
+
+  prerelease:
+    name: Stage and publish the GitHub prerelease
+    needs: [cli, desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: releases
+          merge-multiple: true
+      - name: Check required assets and generate checksums
+        working-directory: releases
+        run: |
+          version="${RELEASE_TAG#v}"
+          sha256sum --check "$DESKTOP_ZIP.sha256"
+          sha256sum "$DESKTOP_ZIP" \
+            "purrmit_${version}_darwin_amd64.tar.gz" \
+            "purrmit_${version}_darwin_arm64.tar.gz" \
+            "purrmit_${version}_linux_amd64.tar.gz" \
+            "purrmit_${version}_linux_arm64.tar.gz" > checksums.txt
+      - name: Upload verified assets to the draft
+        working-directory: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEEP_DRAFT: ${{ inputs.keep-draft }}
+        run: |
+          draft=$(gh api --paginate "repos/$GH_REPO/releases" \
+            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .draft")
+          case "$draft" in
+            false)
+              echo "The prerelease has already been published."
+              exit 0
+              ;;
+            true) ;;
+            '')
+              gh release create "$RELEASE_TAG" --draft --prerelease --latest=false \
+                --verify-tag --title "Purrmit $RELEASE_TAG" --generate-notes
+              ;;
+            *)
+              echo "::error::Multiple releases found for $RELEASE_TAG."
+              exit 1
+              ;;
+          esac
+          gh release upload "$RELEASE_TAG" --clobber checksums.txt \
+            "$DESKTOP_ZIP" "$DESKTOP_ZIP.sha256" purrmit_*.tar.gz
+          if [ "$KEEP_DRAFT" != true ]; then
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+          fi
+
+  test-image:
+    name: Run the Linux image (${{ matrix.arch }})
+    needs: cli
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    env:
+      RELEASE_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/releases
+      - name: Build and run the native image
+        run: |
+          mkdir -p "release/linux/$RELEASE_ARCH"
+          tar -xzf "$RUNNER_TEMP/releases/purrmit_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}.tar.gz" \
+            -C "release/linux/$RELEASE_ARCH" purrmit
+          docker build --platform "linux/$RELEASE_ARCH" --tag purrmit:smoke .
+          test "$(docker image inspect purrmit:smoke --format '{{.Config.User}}')" = '65532:65532'
+          test "$(docker run --rm --network none purrmit:smoke --version)" = "Purrmit $RELEASE_TAG"
+          docker run --rm --network none purrmit:smoke demo --db /tmp/demo.db > "$RUNNER_TEMP/demo.txt"
+          grep -q '^Receipt for ' "$RUNNER_TEMP/demo.txt"
+
+  publish-image:
+    name: Publish the multiarch image
+    if: github.repository == 'optimm/Purrmit' && !inputs.keep-draft
+    needs: test-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-linux-*
+          path: ${{ runner.temp }}/releases
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish CLI binaries as a multiarch image
+        run: |
+          version="${RELEASE_TAG#v}"
+          for arch in amd64 arm64; do
+            mkdir -p "release/linux/$arch"
+            tar -xzf "$RUNNER_TEMP/releases/purrmit_${version}_linux_${arch}.tar.gz" \
+              -C "release/linux/$arch" purrmit
+          done
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE_REPOSITORY:$version" .
+          docker buildx imagetools inspect --raw "$IMAGE_REPOSITORY:$version" | jq -e '
+            [.manifests[].platform | select(.os == "linux") | .architecture]
+            | sort == ["amd64", "arm64"]
+          '
+      - name: Check anonymous image access
+        run: |
+          docker logout ghcr.io
+          if ! docker buildx imagetools inspect "$IMAGE_REPOSITORY:${RELEASE_TAG#v}" > /dev/null; then
+            echo "::warning::Anonymous GHCR access failed. If the package is private, set visibility to Public at https://github.com/users/optimm/packages/container/purrmit/settings"
+          fi
