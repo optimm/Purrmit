@@ -16,6 +16,8 @@ const StatusConfirm = "confirm"
 type Suggestion struct {
 	Status string           `json:"status"`
 	Fields SuggestionFields `json:"fields"`
+
+	evidence map[string][]EvidenceSpan
 }
 
 // SuggestionFields contains only supported choices. A nil value requires manual input.
@@ -48,7 +50,9 @@ var (
 	interpretIdentity          = regexp.MustCompile(`\b(?:authenticated|handle|login|name|sign in|signed in|user ?name|who)\b`)
 	interpretVerify            = regexp.MustCompile(`\b(?:check|confirm|success|valid|validity|validate|verification|verify)\b`)
 	interpretTokenWord         = regexp.MustCompile(`\btoken\b`)
+	interpretTokenTail         = regexp.MustCompile(`^(?:$|[,.!?]|(?:'s)? (?:check|expires?|expiration|is|on cloudflare|still|stays?|valid|validity|verification|will)\b| (?:for|with) (?:a |at most |up to |no more than |not more than |only |exactly )?(?:` + diagnosticNumber + `|cap of|maximum of)\b)`)
 	interpretTokenRead         = regexp.MustCompile(`\b(?:find|fetch|get|read|retrieve|show) (?:me )?(?:the |my )?(?:cloudflare )?(?:api )?token\b`)
+	interpretCredentialRef     = regexp.MustCompile(`\b(?:use|with) (?:the |this |my |our |a )?(?:(?:openai|github|gitlab|cloudflare) )?(?:api )?token\b`)
 	interpretSavedName         = regexp.MustCompile(`\b(?:call (?:it|this)|(?:give it|use) (?:the |this |a )?name)\b`)
 	interpretCommand           = regexp.MustCompile(`\b(?:enumerate|fetch|find|get|list|look up|read|retrieve|see|show|verify|validate|confirm|check)\b`)
 	interpretConnector         = regexp.MustCompile(`[.!?]|\b(?:along with|and|also|as well as|or|plus|then)\b`)
@@ -58,6 +62,8 @@ var (
 	interpretApprox            = regexp.MustCompile(`\b(?:about|around|approximately|roughly) $`)
 	interpretPast              = regexp.MustCompile(`\b(?:earlier|had|last time|old|previous|previously|spent|took|used|was|were)\b`)
 	interpretRequest           = regexp.MustCompile(`\b(?:allow|authorize|can|could|have|let|may|need|permit|should|want|would)\b`)
+	interpretAttemptRetraction = regexp.MustCompile(`\b(?:no (?:attempt |request |try |call )?(?:cap|limit|maximum)|unlimited (?:attempts|tries|requests|calls)|(?:actually|instead),? unlimited|(?:attempts|tries|requests|calls) (?:are|should be) unlimited)\b`)
+	interpretTimeRetraction    = regexp.MustCompile(`\b(?:no (?:duration|time limit|expiry|expiration)|unlimited (?:time|duration))\b`)
 	interpretRate              = regexp.MustCompile(`\b(?:each|every|per)\b`)
 	interpretTime              = regexp.MustCompile(`\b(?:minutes?|seconds?|hours?|days?|weeks?)\b`)
 	interpretSentence          = regexp.MustCompile(`[.!?](?: |$)`)
@@ -71,7 +77,7 @@ var (
 	interpretTimedReply        = regexp.MustCompile(`\btell me within $`)
 	interpretAttempt           = regexp.MustCompile(`(?:^| )(?P<number>` + diagnosticRange + `) (?:total )?(?:attempts?|try|tries|requests?|retries|(?:api )?calls?)\b`)
 	interpretAttempts          = regexp.MustCompile(`\b(?:attempts?|try|tries|requests?|retries|calls?)\b`)
-	interpretAttemptLabel      = regexp.MustCompile(`(?:^|, (?:and |but )?)(?:please )?(?:the )?(?:(?:attempt|request|try|call) (?:budget|cap|ceiling|limit|maximum|quota) (?:is|should be|of)|(?:attempts|requests|tries|calls) (?:are capped at|are limited to)|(?:cap|limit) (?:it|attempts|requests|calls) at) (?P<number>` + diagnosticRange + `)\b`)
+	interpretAttemptLabel      = regexp.MustCompile(`(?:^|, (?:and |but |or )?| (?:and|but|or) )(?:please )?(?:the )?(?:(?:attempt|request|try|call) (?:budget|cap|ceiling|limit|maximum|quota) (?:is|should be|of)|(?:attempts|requests|tries|calls) (?:are capped at|are limited to)|(?:cap|limit) (?:it|attempts|requests|calls) at) (?P<number>` + diagnosticRange + `)\b`)
 	interpretAttemptBound      = regexp.MustCompile(`\b(?:at most|up to|a maximum of|(?:a |the )?(?:cap|ceiling|budget|limit|quota) of) $`)
 	interpretAttemptLead       = regexp.MustCompile(`(?:^|, (?:and |but )?)(?:please )?(?:give it|it (?:gets|(?:can|may|should) (?:have|use))|i can spare|use only) $`)
 	interpretAttemptWith       = regexp.MustCompile(`\bwith (?:a total of |only |exactly )?$`)
@@ -123,42 +129,70 @@ func interpret(ctx context.Context, client *http.Client, text string) (Suggestio
 	if err != nil {
 		return Suggestion{}, err
 	}
-	fields.Agent = agreedValue(fields.Agent, uniqueMention(normalized, diagnosticActor))
-	fields.Action = agreedValue(fields.Action, interpretationAction(normalized))
-	fields.Attempts = supportedLimit(fields.Attempts, interpretationAttempts(normalized))
-	fields.Minutes = supportedLimit(fields.Minutes, interpretationDuration(normalized))
-	return Suggestion{Status: StatusConfirm, Fields: fields}, nil
+	source := normalized.upperBounds()
+	agent, agentSpans := agentEvidence(source)
+	action, actionSpans := actionEvidence(source)
+	attempts := interpretationAttempts(source)
+	minutes := interpretationDuration(source)
+	fields.Agent = agreedValue(fields.Agent, agent)
+	fields.Action = agreedValue(fields.Action, action)
+	fields.Attempts = supportedLimit(fields.Attempts, attempts.value)
+	fields.Minutes = supportedLimit(fields.Minutes, minutes.value)
+	evidence := make(map[string][]EvidenceSpan, 4)
+	if fields.Agent != nil {
+		evidence["agent"] = agentSpans
+	}
+	if fields.Action != nil {
+		evidence["action"] = actionSpans
+	}
+	if fields.Attempts != nil {
+		evidence["attempts"] = []EvidenceSpan{attempts.span}
+	}
+	if fields.Minutes != nil {
+		evidence["minutes"] = []EvidenceSpan{minutes.span}
+	}
+	return Suggestion{Status: StatusConfirm, Fields: fields, evidence: evidence}, nil
 }
 
-func safeInterpretationText(text string) (string, bool) {
+func safeInterpretationText(text string) (sourceText, bool) {
 	if len(text) == 0 || len(text) > InputLimit {
-		return "", false
+		return sourceText{}, false
 	}
 	// Normalize for inspection only. In particular, whitespace normalization
 	// must never hide a newline or another control character.
-	text = strings.NewReplacer("’", "'", "–", "-", "—", "-", "−", "-").Replace(text)
+	original := text
+	text = interpretPunctuation.Replace(text)
 	if !interpretPlain.MatchString(text) {
-		return "", false
+		return sourceText{}, false
 	}
 	text = strings.ToLower(text)
 	if interpretLink.MatchString(text) {
-		return "", false
+		return sourceText{}, false
 	}
 	tokens := interpretToken.FindAllString(text, -1)
 	if len(tokens) == 0 {
-		return "", false
+		return sourceText{}, false
 	}
 	for _, token := range tokens {
 		if _, ok := safeInterpretationWords[token]; !ok && !interpretNumber.MatchString(token) {
-			return "", false
+			return sourceText{}, false
 		}
 	}
 	text = strings.Join(strings.Fields(text), " ")
-	if interpretSavedName.MatchString(text) || multipleInterpretationActions(text) || interpretTokenWord.MatchString(text) &&
-		(interpretAction.FindString(text) != "cloudflare" || !interpretVerify.MatchString(text) || interpretTokenRead.MatchString(text)) {
-		return "", false
+	if interpretSavedName.MatchString(text) || interpretCredentialRef.MatchString(text) || multipleInterpretationActions(text) || !safeTokenMention(text) {
+		return sourceText{}, false
 	}
-	return text, true
+	return normalizeSource(original), true
+}
+
+func safeTokenMention(text string) bool {
+	tokens := interpretTokenWord.FindAllStringIndex(text, 2)
+	if len(tokens) == 0 {
+		return true
+	}
+	return len(tokens) == 1 && interpretAction.FindString(text) == "cloudflare" &&
+		interpretVerify.MatchString(text) && !interpretTokenRead.MatchString(text) &&
+		interpretTokenTail.MatchString(text[tokens[0][1]:])
 }
 
 func multipleInterpretationActions(text string) bool {
@@ -182,25 +216,6 @@ func uniqueMention(text string, pattern *regexp.Regexp) string {
 		return ""
 	}
 	return matches[0]
-}
-
-func interpretationAction(text string) string {
-	action := uniqueMention(text, interpretAction)
-	switch action {
-	case "openai":
-		if interpretModels.MatchString(text) {
-			return action
-		}
-	case "github", "gitlab":
-		if interpretIdentity.MatchString(text) && !interpretModels.MatchString(text) {
-			return action
-		}
-	case "cloudflare":
-		if interpretTokenWord.MatchString(text) && interpretVerify.MatchString(text) {
-			return action
-		}
-	}
-	return ""
 }
 
 func interpretationQuantity(text string, quantity, unit *regexp.Regexp, max int) int {
@@ -233,25 +248,29 @@ func interpretationQuantity(text string, quantity, unit *regexp.Regexp, max int)
 	return draftNumber(text[match[number]:match[number+1]])
 }
 
-func interpretationAttempts(text string) int {
-	text = interpretUpper.ReplaceAllString(text, "at most")
-	if interpretRate.MatchString(text) || interpretNegation.MatchString(text) {
-		return 0
+func interpretationAttempts(source sourceText) limitEvidence {
+	text := source.text
+	if interpretRate.MatchString(text) || interpretNegation.MatchString(text) || interpretAttemptRetraction.MatchString(text) {
+		return limitEvidence{}
 	}
 	if draft, ok := Explicit(text); ok {
-		return draft.Cap
+		return strictLimitEvidence(source, interpretAttempt, draft.Cap)
 	}
-	var attempts int
-	for _, clause := range interpretSentence.Split(text, -1) {
-		clause = strings.TrimSpace(clause)
+	var attempts limitEvidence
+	for _, fragment := range source.clauses() {
+		clause := fragment.text
 		if alternativeLimit(clause, interpretAttempts) {
-			return 0
+			return limitEvidence{}
 		}
 		quantity := interpretAttempt
 		match := quantity.FindStringSubmatchIndex(clause)
-		if match == nil {
+		labels := interpretAttemptLabel.FindAllStringSubmatchIndex(clause, 2)
+		if len(labels) == 2 || len(labels) == 1 && match != nil {
+			return limitEvidence{}
+		}
+		if len(labels) == 1 {
 			quantity = interpretAttemptLabel
-			match = quantity.FindStringSubmatchIndex(clause)
+			match = labels[0]
 		}
 		if match == nil {
 			if frequency := interpretTwice.FindAllStringIndex(clause, 2); len(frequency) != 0 {
@@ -259,16 +278,18 @@ func interpretationAttempts(text string) int {
 				if !attemptFollowsAction(prefix) || !interpretFrequencyTail.MatchString(suffix) {
 					continue
 				}
-				if len(frequency) > 1 || attempts != 0 || interpretAttempts.MatchString(clause) {
-					return 0
+				if len(frequency) > 1 || attempts.value != 0 || interpretAttempts.MatchString(clause) {
+					return limitEvidence{}
 				}
-				attempts = map[string]int{"once": 1, "twice": 2, "thrice": 3}[clause[frequency[0][0]:frequency[0][1]]]
+				start, end := frequency[0][0], frequency[0][1]
+				value := map[string]int{"once": 1, "twice": 2, "thrice": 3}[clause[start:end]]
+				attempts = limitEvidence{value, fragment.rangeAt(start, end)}
 			}
 			continue
 		}
 		prefix, suffix := clause[:match[2*quantity.SubexpIndex("number")]], clause[match[1]:]
 		if prefix == "" && suffix == "" {
-			return 0
+			return limitEvidence{}
 		}
 		if interpretPast.MatchString(prefix) || interpretAttemptTail.MatchString(suffix) {
 			continue
@@ -278,10 +299,10 @@ func interpretationAttempts(text string) int {
 			continue
 		}
 		value := interpretationQuantity(clause, quantity, interpretAttempts, 10)
-		if value == 0 || attempts != 0 || interpretTwice.MatchString(clause) {
-			return 0
+		if value == 0 || attempts.value != 0 || interpretTwice.MatchString(clause) {
+			return limitEvidence{}
 		}
-		attempts = value
+		attempts = limitEvidence{value, quantitySpan(fragment, quantity, match)}
 	}
 	return attempts
 }
@@ -306,21 +327,21 @@ func attemptLinkedByWith(prefix, suffix string) bool {
 		(interpretCommand.MatchString(before) || diagnosticActor.MatchString(before))
 }
 
-func interpretationDuration(text string) int {
-	text = interpretUpper.ReplaceAllString(text, "at most")
-	if interpretRate.MatchString(text) || interpretNegation.MatchString(text) {
-		return 0
+func interpretationDuration(source sourceText) limitEvidence {
+	text := source.text
+	if interpretRate.MatchString(text) || interpretNegation.MatchString(text) || interpretTimeRetraction.MatchString(text) {
+		return limitEvidence{}
 	}
 	if draft, ok := Explicit(text); ok {
-		return draft.Minutes
+		return strictLimitEvidence(source, diagnosticMinute, draft.Minutes)
 	}
 	// Outside the strict grammar, a time needs a local link to the requested access.
 	number := 2 * diagnosticMinute.SubexpIndex("number")
-	var minutes int
-	for _, clause := range interpretSentence.Split(text, -1) {
-		clause = strings.TrimSpace(clause)
+	var minutes limitEvidence
+	for _, fragment := range source.clauses() {
+		clause := fragment.text
 		if alternativeLimit(clause, interpretTime) {
-			return 0
+			return limitEvidence{}
 		}
 		match := diagnosticMinute.FindStringSubmatchIndex(clause)
 		if match == nil {
@@ -328,7 +349,7 @@ func interpretationDuration(text string) int {
 		}
 		prefix, suffix := clause[:match[number]], clause[match[1]:]
 		if prefix == "" && suffix == "" {
-			return 0
+			return limitEvidence{}
 		}
 		if interpretPast.MatchString(prefix) {
 			continue
@@ -355,10 +376,10 @@ func interpretationDuration(text string) int {
 			}
 		}
 		value := interpretationQuantity(clause, diagnosticMinute, interpretTime, 15)
-		if value == 0 || minutes != 0 {
-			return 0
+		if value == 0 || minutes.value != 0 {
+			return limitEvidence{}
 		}
-		minutes = value
+		minutes = limitEvidence{value, quantitySpan(fragment, diagnosticMinute, match)}
 	}
 	return minutes
 }

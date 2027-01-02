@@ -81,6 +81,43 @@ func TestAgentDraftInterpretRequiresReview(t *testing.T) {
 	}
 }
 
+func TestAgentDraftEvidenceRequiresInterpretJSON(t *testing.T) {
+	for _, args := range [][]string{
+		{"--evidence"},
+		{"--json", "--evidence"},
+		{"--interpret", "--evidence"},
+		{"--interpret", "--json", "--evidence", "--evidence"},
+	} {
+		var out bytes.Buffer
+		err := runAgentDraft(t.Context(), args, nil, &out, nil, nil)
+		if err == nil || out.Len() != 0 {
+			t.Fatalf("args %v returned %q, %v", args, out.String(), err)
+		}
+	}
+}
+
+func TestAgentDraftEvidenceAddsOnlyOptInSpans(t *testing.T) {
+	interpret := func(_ context.Context, text string) (permissiondraft.Suggestion, error) {
+		if text != completeDraftRequest {
+			t.Fatalf("got request %q", text)
+		}
+		return permissiondraft.Suggestion{Status: permissiondraft.StatusConfirm}, nil
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--interpret", "--json"}, `{"status":"confirm","fields":{"agent":null,"action":null,"attempts":null,"minutes":null}}`},
+		{[]string{"--evidence", "--json", "--interpret"}, `{"status":"confirm","fields":{"agent":null,"action":null,"attempts":null,"minutes":null},"evidence_spans":{"action":[],"agent":[],"attempts":[],"minutes":[]}}`},
+	} {
+		var out bytes.Buffer
+		err := runAgentDraft(t.Context(), tc.args, strings.NewReader(completeDraftRequest+"\r\n"), &out, nil, interpret)
+		if err != nil || strings.TrimSpace(out.String()) != tc.want {
+			t.Fatalf("got %q, %v; want %q", out.String(), err, tc.want)
+		}
+	}
+}
+
 func TestAgentDraftRejectsOversizeAndMultilineInput(t *testing.T) {
 	validPrefix := completeDraftRequest + strings.Repeat(" ", permissiondraft.InputLimit-len(completeDraftRequest))
 	for _, text := range []string{

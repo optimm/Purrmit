@@ -35,6 +35,7 @@ const usage = `Usage: agent-security demo
        purrmit agent models NAME --cap N --duration D
        purrmit agent profile NAME
        purrmit agent draft [--interpret] [--json] < REQUEST_FILE
+       purrmit agent draft --interpret --json --evidence < REQUEST_FILE
 
 Human commands use ~/.agent-security by default.
 Live GitHub App mode requires all three GitHub IDs and the Docker runtime options.

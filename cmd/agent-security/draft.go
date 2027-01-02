@@ -11,7 +11,9 @@ import (
 	"agent-security/internal/permissiondraft"
 )
 
-const agentDraftUsage = "Usage: purrmit agent draft [--interpret] [--json]\nRead one permission request from stdin until EOF."
+const agentDraftUsage = `Usage: purrmit agent draft [--interpret] [--json]
+       purrmit agent draft --interpret --json --evidence
+Read one permission request from stdin until EOF.`
 
 func runAgentDraft(ctx context.Context, args []string, input io.Reader, out io.Writer,
 	review func(context.Context, string) (permissiondraft.Result, error),
@@ -21,14 +23,18 @@ func runAgentDraft(ctx context.Context, args []string, input io.Reader, out io.W
 		_, err := fmt.Fprintln(out, agentDraftUsage)
 		return err
 	}
-	flags := make(map[string]bool, 2)
+	flags := make(map[string]bool, 3)
 	for _, arg := range args {
-		if (arg != "--json" && arg != "--interpret") || flags[arg] {
+		if (arg != "--json" && arg != "--interpret" && arg != "--evidence") || flags[arg] {
 			return errors.New(agentDraftUsage)
 		}
 		flags[arg] = true
 	}
 	asJSON := flags["--json"]
+	includeEvidence := flags["--evidence"]
+	if includeEvidence && !(asJSON && flags["--interpret"]) {
+		return errors.New(agentDraftUsage)
+	}
 
 	text, err := readAgentDraft(ctx, input)
 	if err != nil {
@@ -39,7 +45,7 @@ func runAgentDraft(ctx context.Context, args []string, input io.Reader, out io.W
 		if err != nil {
 			return err
 		}
-		return writeAgentSuggestion(out, suggestion, asJSON)
+		return writeAgentSuggestion(out, suggestion, asJSON, includeEvidence)
 	}
 	result, err := review(ctx, text)
 	if err != nil {
@@ -48,7 +54,13 @@ func runAgentDraft(ctx context.Context, args []string, input io.Reader, out io.W
 	return writeAgentDraft(out, result, asJSON)
 }
 
-func writeAgentSuggestion(out io.Writer, suggestion permissiondraft.Suggestion, asJSON bool) error {
+func writeAgentSuggestion(out io.Writer, suggestion permissiondraft.Suggestion, asJSON, includeEvidence bool) error {
+	if includeEvidence {
+		return json.NewEncoder(out).Encode(struct {
+			permissiondraft.Suggestion
+			EvidenceSpans map[string][]permissiondraft.EvidenceSpan `json:"evidence_spans"`
+		}{suggestion, suggestion.EvidenceSpans()})
+	}
 	if asJSON {
 		return json.NewEncoder(out).Encode(suggestion)
 	}

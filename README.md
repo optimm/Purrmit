@@ -272,9 +272,11 @@ Purrmit can suggest a clearly stated attempt cap or access duration when the mod
 
 You can review the same draft in a terminal. Pass the request on stdin and close the stream when it is complete. Add `--json` for a structured result with a `ready` or `clarify` status. With `--interpret --json`, the result has a `confirm` status and any unresolved fields are `null`. Confirm the suggested values and fill in missing ones when setting up the profile.
 
+Add `--evidence` to `--interpret --json` to include an `evidence_spans` object keyed by `agent`, `action`, `attempts`, and `minutes`. Each `[start, end)` pair gives zero-based Unicode code point offsets in the original request, after removing one final line ending if present. The output contains offsets without source excerpts. A field without a supported suggestion has an empty list.
+
 ```sh
 printf '%s\n' 'Could you let Codex list the available models from OpenAI for 5 minutes with 3 attempts?' | purrmit agent draft
-printf '%s\n' 'Could Claude tell me who I am signed in as on GitHub? Give it five minutes, please.' | purrmit agent draft --interpret --json
+printf '%s\n' 'Could Claude tell me who I am signed in as on GitHub? Give it five minutes, please.' | purrmit agent draft --interpret --json --evidence
 ```
 
 ### Read a custom HTTPS API using a saved profile

@@ -202,6 +202,8 @@ func TestInterpretBlocksSensitiveOrMultipleActionInputs(t *testing.T) {
 		valid + " Use the alias Window.",
 		valid + " Call it Window.",
 		valid + " Use the access token.",
+		"Can Codex verify the Cloudflare token with the token Window?",
+		"Can Codex verify the Cloudflare token Window?",
 		valid + " Use 123456.",
 		valid + " Open openai.github.",
 		valid + " Get access at localhost:18473.",
