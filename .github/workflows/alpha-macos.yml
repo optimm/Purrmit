@@ -1,0 +1,51 @@
+name: Build macOS alpha
+
+'on':
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Check runner architecture
+        run: test "$(uname -m)" = arm64
+      - name: Test CLI and broker
+        run: go test ./...
+      - name: Test desktop bridge
+        working-directory: desktop
+        run: go test ./...
+      - name: Test desktop frontend
+        working-directory: desktop/frontend
+        run: node --test tests/*.test.mjs
+      - name: Build alpha ZIP
+        run: ./packaging/build-alpha-macos.sh
+      - name: Verify alpha ZIP
+        run: ./packaging/verify-alpha-macos.sh dist/Purrmit-v0.1.0-alpha.1-macos-arm64.zip
+      - name: Upload verified alpha ZIP and checksum
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Purrmit-v0.1.0-alpha.1-macos-arm64
+          path: |
+            dist/Purrmit-v0.1.0-alpha.1-macos-arm64.zip
+            dist/Purrmit-v0.1.0-alpha.1-macos-arm64.zip.sha256
+          if-no-files-found: error

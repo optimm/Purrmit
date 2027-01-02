@@ -6,6 +6,21 @@
 
 Purrmit reviews and limits an agent's access to a GitHub pull request. The demo and Docker probe use fake GitHub data and run offline without credentials. A separate, opt-in macOS pilot mode can read one configured GitHub repository through a dedicated GitHub App. It requires the setup and isolation review below. Another macOS pilot supports approved MCP sessions for OpenAI model listing and fixed custom HTTPS API reads.
 
+## macOS alpha
+
+The `v0.1.0-alpha.1` package targets Apple Silicon Macs running macOS 14 or later. The ZIP contains `Purrmit.app`, the standalone `purrmit` CLI, build information, and a quickstart. The executables are ad hoc signed. The app is unnotarized, and Gatekeeper may block it.
+
+Follow the bundled quickstart for the offline demo, then use a dedicated credential to connect Codex CLI or Claude Code with a limited profile. [Alpha quickstart](packaging/START-HERE.md)
+
+To build and verify the ZIP from the current commit, use an Apple Silicon Mac with Go 1.26 or later, Node.js 22.12 or later, and the Xcode Command Line Tools. Run from the repository root.
+
+```sh
+./packaging/build-alpha-macos.sh
+./packaging/verify-alpha-macos.sh dist/Purrmit-v0.1.0-alpha.1-macos-arm64.zip
+```
+
+The build writes the ZIP and its adjacent SHA-256 checksum to `dist/`. The manually dispatched **Build macOS alpha** workflow runs tests, verifies the package, and makes both files available as a workflow artifact.
+
 ## Run the demo
 
 Install Go 1.24 or later, then run from the repository root
