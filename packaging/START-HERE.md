@@ -8,7 +8,14 @@ This alpha ZIP targets Apple Silicon Macs running macOS 14 or later. It contains
 2. In **Approvals**, select **New request**. Keep **Human-only access** selected and choose **Create preview**. Review the repository, permissions, lifetime, and attempt cap, then select **Approve access**.
 3. In **Sessions**, select **Read pull request**. Review the fixture results, revoke the grant, and open **Activity** to see the receipt.
 
-For the terminal walkthrough, change to the extracted folder and run `./purrmit demo`. It uses fixture data and keeps its ledger in memory by default.
+For the terminal walkthrough, change to the extracted folder and run these commands.
+
+```sh
+./purrmit --version
+./purrmit demo
+```
+
+The walkthrough uses fixture data and shows an approval, a shared request budget, a denied merge, and revocation. Its ledger stays in memory by default.
 
 ## Try a real read with Codex CLI or Claude Code
 
@@ -21,3 +28,5 @@ Use a trusted Mac with the signed native **Codex CLI** or **Claude Code** alread
 5. Keep the launcher open. In Purrmit, open **Sessions** to see the active session, its deadline, and attempts used. Select **Revoke session…** and confirm. **Activity** shows recorded decisions and usage. If the session has already ended, look in **Activity** for its terminal record. A request already sent may still complete upstream.
 
 The profile applies to mediated MCP calls. Use a launcher you trust with access to your Mac. Keep using the same app build and path for this profile and its Keychain item. Replacing the app or moving it can require reconnecting the launcher and enrolling the key again.
+
+[Release notes](https://github.com/optimm/Purrmit/releases/tag/v0.1.0-alpha.1) · [MCP guide](https://github.com/optimm/Purrmit/blob/main/docs/mcp.md)

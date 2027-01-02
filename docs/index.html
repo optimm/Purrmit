@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Let an AI agent check a GitHub pull request without handing over your keys. Try Purrmit’s interactive offline demo.">
-<title>Purrmit — Give agents access without sharing keys</title>
+<meta name="description" content="Approve limited reads for AI agents, keep keys in macOS Keychain, and see what ran. Try Purrmit with sample data.">
+<title>Purrmit — Approve limited access for AI agents</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23161222'/%3E%3Cpath d='M7 6l6 4a16 16 0 0 1 6 0l6-4v10c0 5-4 8-9 11-5-3-9-6-9-11Z' fill='none' stroke='%23b8f6c9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='m11 16 4 4 6-7' fill='none' stroke='%23b8f6c9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root {
@@ -92,6 +92,10 @@ code { font-family: var(--mono); }
 .copy { color: #fff9ff; background: #4a3664; border: 0; border-radius: 5px; min-height: 38px; padding: .35rem .7rem; font-size: .8rem; white-space: nowrap; }
 .copy:hover:enabled { background: #624783; }
 .setup .caption { font-size: .83rem; }
+.install-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1rem; margin-top: 1rem; }
+.setup .container-install { grid-column: 1 / -1; }
+.setup pre { margin: .8rem 0 0; }
+.setup pre code { overflow-wrap: anywhere; white-space: pre-wrap; }
 pre { padding: .85rem .8rem; overflow-x: auto; }
 .faq { display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1fr); gap: 1.5rem clamp(24px, 7vw, 100px); }
 .questions { border-top: 1px solid var(--rule); }
@@ -128,7 +132,7 @@ footer { border-top: 1px solid var(--rule); }
   </a>
   <nav aria-label="Main">
     <a href="#how">How it works</a>
-    <a href="#setup">Setup</a>
+    <a href="#setup">Install</a>
     <a href="#faq">FAQ</a>
     <a class="repo-link" href="https://github.com/optimm/Purrmit">GitHub <span aria-hidden="true">↗</span></a>
   </nav>
@@ -137,11 +141,11 @@ footer { border-top: 1px solid var(--rule); }
   <section class="hero" aria-labelledby="headline">
     <div class="wrap hero-inner">
       <div class="hero-copy">
-        <h1 id="headline">Let AI agents work <span>without handing over your keys.</span></h1>
-        <p class="lede">Purrmit lets you choose what an AI agent can do. Give it five minutes to see which GitHub checks failed. It can’t merge the pull request or see your key.</p>
+        <h1 id="headline">Give AI agents <span>limited access.</span></h1>
+        <p class="lede">Approve a specific read, set a time and attempt limit, and see what ran. Purrmit makes the call while your agent works without the key.</p>
         <div class="hero-actions">
           <a class="primary" href="#demo">Try the approval demo <span aria-hidden="true">↓</span></a>
-          <a class="secondary" href="#setup">Run it locally</a>
+          <a class="secondary" href="#setup">Install the alpha</a>
         </div>
       </div>
       <figure class="hero-art">
@@ -187,31 +191,45 @@ footer { border-top: 1px solid var(--rule); }
   <section class="section wrap" id="how">
     <h2>How it works</h2>
     <ol class="cards" role="list">
-      <li><h3>See what the agent wants</h3><p>Review which pull request it wants to read, what data it can see, and how many requests it can make before time runs out.</p></li>
-      <li><h3>Approve or deny it</h3><p>Purrmit makes permitted requests on the agent’s behalf. If several agents share an approval, they share its request limit.</p></li>
-      <li><h3>See what happened</h3><p>The receipt shows who approved access and how many requests were used. You can stop further access at any time.</p></li>
+      <li><h3>Review the scope</h3><p>See the action, the data the agent can read, the deadline, and the attempt cap.</p></li>
+      <li><h3>Approve the session</h3><p>Purrmit makes permitted requests on the agent’s behalf. On macOS, live MCP credentials stay in Keychain.</p></li>
+      <li><h3>Check the record</h3><p>See access decisions and attempts used. Revoke the session to stop further requests.</p></li>
     </ol>
   </section>
 
   <section class="section setup-section" id="setup" aria-labelledby="setup-heading">
     <div class="wrap">
-      <h2 id="setup-heading">Run Purrmit locally</h2>
+      <h2 id="setup-heading">Install Purrmit</h2>
       <div class="setup">
         <article>
-          <h3>Try the terminal demo</h3>
-          <p>Install Go 1.24 or later and run this from the repository root. The <code>agent-security</code> command reads a sample pull request and its checks, then shows a denied merge and the final receipt.</p>
-          <div class="command">
-            <code id="demo-command">go run ./cmd/agent-security demo</code>
-            <button class="copy" type="button" id="copy" aria-label="Copy demo command" disabled>Copy</button>
+          <h3>macOS desktop</h3>
+          <p>For Apple Silicon Macs running macOS 14 or later. Unzip the download, open Purrmit, and select <strong>Start offline workspace</strong>.</p>
+          <div class="install-actions">
+            <a class="primary" href="https://github.com/optimm/Purrmit/releases/download/v0.1.0-alpha.1/Purrmit-v0.1.0-alpha.1-macos-arm64.zip">Download macOS alpha</a>
+            <a class="secondary" href="https://github.com/optimm/Purrmit/blob/main/packaging/START-HERE.md">Quickstart</a>
           </div>
-          <p class="caption" id="copy-status" aria-live="polite">Runs offline with sample data.</p>
+          <pre><code>brew install --cask optimm/tap/purrmit-desktop</code></pre>
+          <p class="caption">v0.1.0-alpha.1 · Ad hoc signed and unnotarized. Gatekeeper may block the app.</p>
         </article>
         <article>
-          <h3>Build the macOS app</h3>
-          <p>Install Go 1.26 or later, Node.js 22.12 or later, and the Xcode Command Line Tools. Run these from the repository root.</p>
-          <pre><code>./desktop/build-macos.sh
-open './desktop/build/Purrmit.app'</code></pre>
-          <p>Start with an offline workspace. To read from GitHub, follow the <a href="https://github.com/optimm/Purrmit#opt-in-macos-github-pilot">opt-in macOS pilot guide</a>.</p>
+          <h3>macOS and Linux CLI</h3>
+          <p>Install on Intel or ARM64 with Homebrew, then run the offline demo. The macOS binaries require macOS 14 or later.</p>
+          <pre><code>brew install optimm/tap/purrmit</code></pre>
+          <div class="command">
+            <code id="demo-command">purrmit demo</code>
+            <button class="copy" type="button" id="copy" aria-label="Copy demo command" disabled>Copy</button>
+          </div>
+          <p class="caption" id="copy-status" aria-live="polite">Uses sample data and needs no credentials.</p>
+          <details>
+            <summary>Install with Go</summary>
+            <p>Requires Go 1.24 or later, cgo, and a C compiler.</p>
+            <pre><code>CGO_ENABLED=1 go install github.com/optimm/Purrmit/cmd/purrmit@v0.1.0-alpha.1</code></pre>
+          </details>
+        </article>
+        <article class="container-install">
+          <h3>Offline demo with Docker</h3>
+          <p>Docker downloads the image on first use and runs the demo with networking disabled.</p>
+          <pre><code>docker run --rm --network none ghcr.io/optimm/purrmit:0.1.0-alpha.1 demo</code></pre>
         </article>
       </div>
     </div>
@@ -222,20 +240,24 @@ open './desktop/build/Purrmit.app'</code></pre>
     <div class="questions">
       <details>
         <summary>Do I need an account or a key for the demo?</summary>
-        <p>Both demos use sample data. You can try them without a GitHub account, key, or token.</p>
+        <p>The browser, desktop, CLI, and Docker demos use sample data. You can try them without an account, key, or token.</p>
       </details>
       <details>
-        <summary>Can I use Purrmit with any credential?</summary>
-        <p>Purrmit supports a dedicated GitHub App key for its live pilot. That key stays in macOS Keychain, where the trusted Purrmit process can use it on the agent’s behalf.</p>
+        <summary>Which agents and actions can I connect?</summary>
+        <p>On macOS, connect the native Codex CLI or Claude Code launcher for OpenAI model listing or a fixed HTTPS GET or HEAD request. A profile sets the action, time limit, and attempt cap. The first tool call of each session asks for approval. <a href="https://github.com/optimm/Purrmit/blob/main/docs/mcp.md">MCP setup</a></p>
       </details>
       <details>
-        <summary>What services and actions are supported?</summary>
-        <p>GitHub is the first supported service. The opt-in macOS pilot reads a pull request and its check results from one configured repository. The pilot uses scripted agents and allows read access only.</p>
+        <summary>Can I read a real GitHub pull request?</summary>
+        <p>The opt-in macOS pilot reads pull requests and check results in one configured repository. It uses a dedicated GitHub App and requires a reviewed Docker runtime. <a href="https://github.com/optimm/Purrmit/blob/main/docs/github.md#opt-in-macos-github-pilot">GitHub pilot guide</a></p>
+      </details>
+      <details>
+        <summary>What does Purrmit control?</summary>
+        <p>Purrmit enforces approvals and limits for calls through its broker or MCP server. A local MCP client can still act with the access it already has on the host. Revocation blocks further requests. A request already sent may still complete.</p>
       </details>
     </div>
   </section>
 </main>
-<footer><div class="wrap footer-inner"><strong>Purrmit</strong><a href="#top">Back to top ↑</a></div></footer>
+<footer><div class="wrap footer-inner"><strong>Purrmit</strong><a href="https://github.com/optimm/Purrmit/releases/tag/v0.1.0-alpha.1">Release notes</a><a href="#top">Back to top ↑</a></div></footer>
 <script>
 const byId = (id) => document.getElementById(id);
 const copy = byId('copy');

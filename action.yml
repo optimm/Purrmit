@@ -1,0 +1,24 @@
+name: Set up Purrmit
+description: Install the Purrmit CLI and optionally run its offline approval demo.
+inputs:
+  demo:
+    description: Run the offline demo after installation.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install Purrmit
+      shell: bash
+      run: |
+        case "$RUNNER_OS" in
+          Linux|macOS) ;;
+          *) echo "Purrmit requires a Linux or macOS runner." >&2; exit 1 ;;
+        esac
+        bin_dir="$(mktemp -d "$RUNNER_TEMP/purrmit.XXXXXXXX")"
+        GOBIN="$bin_dir" CGO_ENABLED=1 go install github.com/optimm/Purrmit/cmd/purrmit@v0.1.0-alpha.1
+        printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+    - name: Run the offline demo
+      if: inputs.demo == 'true'
+      shell: bash
+      run: purrmit demo
